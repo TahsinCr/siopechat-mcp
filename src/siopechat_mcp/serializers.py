@@ -80,12 +80,13 @@ def serialize_research(rec: ResearchRecord | None) -> dict[str, Any] | None:
     return prune_empty(
         {
             "status": rec.status,
-            "active_status": rec.active_status,
-            "plan": list(rec.plan) if rec.plan else None,
-            "thoughts": list(rec.thoughts) if rec.thoughts else None,
-            "sources": [serialize_source(s) for s in rec.sources] if rec.sources else None,
-            "artifacts": [serialize_artifact(a) for a in rec.artifacts] if rec.artifacts else None,
-            "error": rec.error,
+            "session_id": rec.session_id,
+            "plan_id": rec.plan_id,
+            "plan_title": rec.plan_title,
+            "plan_steps": list(rec.plan_steps) if rec.plan_steps else None,
+            "countdown_seconds": rec.countdown_seconds,
+            "conversation_id": rec.conversation_id,
+            "message_id": rec.message_id,
         }
     )
 

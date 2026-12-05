@@ -6,7 +6,7 @@ import contextlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from .errors import error_payload
+from ..errors import error_payload
 
 if TYPE_CHECKING:
     from mcp.server.mcpserver import Context

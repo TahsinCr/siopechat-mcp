@@ -32,14 +32,22 @@ def create_server(
     backend: SiopeBackend | None = None,
 ) -> MCPServer[AppContext]:
     """Create a configured SiopeChat MCPServer instance sharing a single SiopeBackend lifetime."""
+    holder: dict[str, AppContext] = {}
 
     @asynccontextmanager
     async def _lifespan(_server: MCPServer[AppContext]) -> AsyncIterator[AppContext]:
         if backend is not None:
-            yield AppContext(backend=backend, read_only=read_only)
+            ctx_obj = AppContext(backend=backend, read_only=read_only)
+            holder["ctx"] = ctx_obj
+            yield ctx_obj
             return
         async with SiopeBackend.open(data_dir) as opened:
-            yield AppContext(backend=opened, read_only=read_only)
+            ctx_obj = AppContext(backend=opened, read_only=read_only)
+            holder["ctx"] = ctx_obj
+            try:
+                yield ctx_obj
+            finally:
+                holder.pop("ctx", None)
 
     server: MCPServer[AppContext] = MCPServer(
         name="siopechat",
@@ -50,7 +58,9 @@ def create_server(
     )
 
     if backend is not None:
-        attach_fallback_context(server, AppContext(backend=backend, read_only=read_only))
+        init_ctx = AppContext(backend=backend, read_only=read_only)
+        holder["ctx"] = init_ctx
+        attach_fallback_context(server, init_ctx)
 
     @server.resource(
         "siope://accounts",
@@ -59,8 +69,10 @@ def create_server(
         description="Read-only JSON summary of configured provider accounts.",
         mime_type="application/json",
     )
-    async def _accounts_resource(ctx: Context[Any, Any]) -> str:
-        app_ctx = get_app_context(ctx)
+    async def _accounts_resource() -> str:
+        app_ctx = holder.get("ctx")
+        if app_ctx is None:
+            raise RuntimeError("SiopeChat MCP backend context is not initialized")
         accs = await app_ctx.backend.accounts.list()
         payload = {"accounts": [serialize_account(a) for a in accs]}
         return orjson.dumps(payload).decode("utf-8")

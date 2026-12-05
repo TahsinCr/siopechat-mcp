@@ -6,7 +6,12 @@ import asyncio
 from typing import Any, Literal
 
 from mcp.server.mcpserver import Context
-from siopechat_backend import BackendError
+from siopechat_backend import (
+    BackendError,
+    DeepResearchTool,
+    ImageGenerationTool,
+    WebSearchTool,
+)
 
 from ..errors import error_payload, format_error
 from ..serializers import (
@@ -61,7 +66,18 @@ async def _send_single(
     last_message_id: str | None = None
     tick = 0
 
-    send_tool = None if tool in (None, "", "none") else tool
+    _TOOL_MAP: dict[str, Any] = {
+        "web": WebSearchTool,
+        "research": DeepResearchTool,
+        "image": ImageGenerationTool,
+    }
+    tool_key = tool.strip().lower() if isinstance(tool, str) else ""
+    if tool_key in ("", "none"):
+        send_tool = None
+    elif tool_key in _TOOL_MAP:
+        send_tool = _TOOL_MAP[tool_key]()
+    else:
+        raise ValueError(f"Unsupported tool: {tool}")
     async for update in backend.messages.send(
         target_chat_id,
         prompt,

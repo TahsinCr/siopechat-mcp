@@ -13,3 +13,7 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Add structured secret-safe error mapping (`siopechat_mcp.errors`) and token-efficient standard JSON serializers with empty-field pruning, `fields` projection, and metadata-only artifact serialization (`siopechat_mcp.serializers`).
 - Add `MCPServer` factory, single-instance `SiopeBackend` lifespan, read-only resources (`siope://accounts`, `siope://projects/{account_key}`), and CLI runner supporting `stdio`, `streamable-http`, `--data-dir`, and `--read-only`.
 - Add 8 standard MCP tools with explicit `ToolAnnotations`: `siope_auth`, `siope_accounts`, `siope_ask` (single & parallel multi-provider), `siope_chats`, `siope_projects`, `siope_search`, `siope_research`, and `siope_files`.
+
+### Fixed
+
+- Map string `tool` selectors (`"web"`, `"research"`, `"image"`) in `siope_ask` to `webaiprovider` tool instances, align `serialize_research` with `ResearchRecord` fields, fix relative `errors` import in `tools._common`, and support static `siope://accounts` resource reads in `mcp>=2,<3`.
