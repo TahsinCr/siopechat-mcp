@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "siopechat-mcp"
+version = "0.1.0"
+description = "Standard, high-performance MCP server for SiopeChat web AI sessions, chats, and projects"
+requires-python = ">=3.10"
+license = "GPL-3.0-only"
+authors = [{name = "TahsinCr"}]
+readme = "README.md"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+dependencies = [
+    "mcp>=2.0,<3",
+    "orjson>=3.10,<4",
+    "siopechat-backend>=1.3.0,<2",
+]
+
+[project.scripts]
+siopechat-mcp = "siopechat_mcp.cli:main"
+
+[dependency-groups]
+dev = ["ruff>=0.11,<1"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
