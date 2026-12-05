@@ -1,0 +1,119 @@
+"""Protocol-level tests verifying MCPServer tools, annotations, resources, and --read-only."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from typing import Any
+
+from _fakes import FakeProviderRegistry
+from siopechat_backend import SiopeBackend
+from webaiprovider import WebAIProviderType
+
+from siopechat_mcp.cli import build_parser
+from siopechat_mcp.server import create_server
+
+
+def _tool_data(result: Any) -> dict:
+    if result.structured_content is not None:
+        return dict(result.structured_content)
+    return json.loads(result.content[0].text)
+
+
+class McpProtocolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_tools_resources_annotations_and_read_only_enforcement(self) -> None:
+        registry = FakeProviderRegistry()
+        with tempfile.TemporaryDirectory() as tmp:
+            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
+                await backend.accounts.add_from_cookies(
+                    WebAIProviderType.CHATGPT, {"session": "tok"}, label="main"
+                )
+                await backend.projects.create("chatgpt:main", "Proj A", instructions="Secret")
+
+                server = create_server(backend=backend, read_only=True)
+
+                tools = await server.list_tools()
+                names = {t.name for t in tools}
+                self.assertEqual(
+                    names,
+                    {
+                        "siope_auth",
+                        "siope_accounts",
+                        "siope_ask",
+                        "siope_chats",
+                        "siope_projects",
+                        "siope_search",
+                        "siope_research",
+                        "siope_files",
+                    },
+                )
+                by_name = {t.name: t for t in tools}
+                self.assertTrue(by_name["siope_search"].annotations.read_only_hint)
+                self.assertTrue(by_name["siope_accounts"].annotations.read_only_hint)
+
+                # Resources list & read
+                resources = await server.list_resources()
+                self.assertTrue(any(str(r.uri) == "siope://accounts" for r in resources))
+                acc_contents = list(await server.read_resource("siope://accounts"))
+                acc_json = json.loads(acc_contents[0].content)
+                self.assertEqual(acc_json["accounts"][0]["key"], "chatgpt:main")
+
+                proj_contents = list(await server.read_resource("siope://projects/main"))
+                proj_json = json.loads(proj_contents[0].content)
+                self.assertEqual(proj_json["projects"][0]["name"], "Proj A")
+                self.assertNotIn("instructions", proj_json["projects"][0])
+
+                # Read-only mode blocks mutations cleanly
+                auth_blocked = _tool_data(await server.call_tool("siope_auth", {}))
+                self.assertEqual(auth_blocked["error"]["code"], "read_only_mode")
+
+                persist_ask_blocked = _tool_data(
+                    await server.call_tool("siope_ask", {"prompt": "hi", "temporary": False})
+                )
+                self.assertEqual(persist_ask_blocked["error"]["code"], "read_only_mode")
+
+                delete_blocked = _tool_data(
+                    await server.call_tool(
+                        "siope_accounts", {"action": "delete", "account": "main"}
+                    )
+                )
+                self.assertEqual(delete_blocked["error"]["code"], "read_only_mode")
+
+                # Temporary ask IS allowed in read-only mode
+                temp_ask = _tool_data(
+                    await server.call_tool("siope_ask", {"prompt": "hi", "temporary": True})
+                )
+                self.assertIn("[chatgpt] Echo(hi)", temp_ask["text"])
+
+    def test_cli_parser_defaults(self) -> None:
+        args = build_parser().parse_args([])
+        self.assertEqual(args.transport, "stdio")
+        self.assertEqual(args.host, "127.0.0.1")
+        self.assertEqual(args.port, 8765)
+        self.assertFalse(args.read_only)
+
+    async def test_live_client_server_memory_streams_roundtrip(self) -> None:
+        import anyio
+        from mcp.client.session import ClientSession
+        from mcp.shared.memory import create_client_server_memory_streams
+
+        with tempfile.TemporaryDirectory() as tmp:
+            server = create_server(data_dir=tmp)
+            async with create_client_server_memory_streams() as (
+                (client_read, client_write),
+                (server_read, server_write),
+            ):
+                init_opts = server._lowlevel_server.create_initialization_options()
+
+                async with anyio.create_task_group() as tg:
+                    tg.start_soon(server._lowlevel_server.run, server_read, server_write, init_opts)
+                    async with ClientSession(client_read, client_write) as client:
+                        await client.initialize()
+                        listed = await client.list_tools()
+                        self.assertEqual(len(listed.tools), 8)
+                        acc_res = await client.call_tool("siope_accounts", {"action": "list"})
+                        self.assertEqual(acc_res.structured_content, {"accounts": []})
+                        res_read = await client.read_resource("siope://accounts")
+                        self.assertEqual(json.loads(res_read.contents[0].text), {"accounts": []})
+                    tg.cancel_scope.cancel()
