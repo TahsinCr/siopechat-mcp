@@ -11,3 +11,5 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - Initialize `siopechat-mcp` package structure targeting `mcp>=2.0,<3` and `siopechat-backend>=1.3.0,<2` (`pyproject.toml`, `.gitignore`, `README.md`, `CHANGELOG.md`).
 - Add structured secret-safe error mapping (`siopechat_mcp.errors`) and token-efficient standard JSON serializers with empty-field pruning, `fields` projection, and metadata-only artifact serialization (`siopechat_mcp.serializers`).
+- Add `MCPServer` factory, single-instance `SiopeBackend` lifespan, read-only resources (`siope://accounts`, `siope://projects/{account_key}`), and CLI runner supporting `stdio`, `streamable-http`, `--data-dir`, and `--read-only`.
+- Add 8 standard MCP tools with explicit `ToolAnnotations`: `siope_auth`, `siope_accounts`, `siope_ask` (single & parallel multi-provider), `siope_chats`, `siope_projects`, `siope_search`, `siope_research`, and `siope_files`.

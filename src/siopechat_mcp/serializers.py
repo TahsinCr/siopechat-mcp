@@ -217,8 +217,8 @@ def serialize_message(
         data["sources"] = [
             serialize_source(s, include_snippet=include_source_snippets) for s in msg.sources
         ]
-    if msg.user_attachments:
-        data["attachments"] = [serialize_user_attachment(u) for u in msg.user_attachments]
+    if msg.attachments:
+        data["attachments"] = [serialize_user_attachment(u) for u in msg.attachments]
     if msg.research is not None:
         data["research"] = serialize_research(msg.research)
     return project_fields(data, fields)

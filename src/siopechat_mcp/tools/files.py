@@ -1,0 +1,156 @@
+"""MCP tool: siope_files (metadata-only artifact links, downloads, and bounded previews)."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from mcp.server.mcpserver import Context
+
+from ..errors import error_payload, format_error
+from ..serializers import (
+    prune_empty,
+    serialize_artifact,
+    serialize_download,
+    serialize_user_attachment,
+)
+from ._common import get_app_context, read_only_error
+
+_READ_ONLY_ACTIONS = frozenset(
+    {"list_artifacts", "list_downloads", "chat_attachments", "read_preview"}
+)
+
+
+def _find_artifact(msgs: Any, *, artifact_id: str | None, message_id: str | None) -> Any | None:
+    for msg in reversed(msgs):
+        if message_id and msg.id != message_id:
+            continue
+        for art in msg.artifacts:
+            if artifact_id in (art.id, art.name):
+                return art
+    return None
+
+
+async def siope_files(
+    action: Literal[
+        "list_artifacts",
+        "download_artifact",
+        "read_preview",
+        "list_downloads",
+        "chat_attachments",
+        "download_attachment",
+    ] = "list_artifacts",
+    chat_id: str | None = None,
+    message_id: str | None = None,
+    artifact_id: str | None = None,
+    attachment_name: str | None = None,
+    path: str | None = None,
+    filename: str | None = None,
+    account: str | None = None,
+    limit: int | None = None,
+    max_bytes: int = 65536,
+    max_lines: int | None = None,
+    max_chars: int | None = None,
+    ctx: Context[Any, Any] | None = None,
+) -> dict[str, Any]:
+    """List artifact links/metadata, download files, or read bounded text/code previews."""
+    app_ctx = get_app_context(ctx)
+    if app_ctx.read_only and action not in _READ_ONLY_ACTIONS:
+        return read_only_error(f"files.{action}")
+
+    backend = app_ctx.backend
+    try:
+        if action == "list_downloads":
+            account_key: str | None = None
+            if account:
+                account_key = (await backend.accounts.resolve(account)).key
+            recs = await backend.downloads.list_downloads(
+                account_key=account_key,
+                chat_id=chat_id,
+                limit=limit if limit is not None else 100,
+            )
+            return {"downloads": [serialize_download(r) for r in recs]}
+
+        if action == "read_preview":
+            target: Any = path
+            if target is None:
+                if not chat_id or not artifact_id:
+                    return error_payload(
+                        "validation_error",
+                        "Provide path or (chat_id + artifact_id) for read_preview.",
+                    )
+                msgs, _ = await backend.chats.get_messages(chat_id)
+                art = _find_artifact(msgs, artifact_id=artifact_id, message_id=message_id)
+                if art is None:
+                    return error_payload("artifact_not_found", f"Unknown artifact: {artifact_id}")
+                target = art
+            preview = await backend.downloads.read_preview(target, max_bytes=max_bytes)
+            text = preview.text
+            truncated = preview.truncated
+            if not preview.is_binary and max_lines is not None and max_lines >= 1:
+                lines = text.splitlines()
+                if len(lines) > max_lines:
+                    text = "\n".join(lines[:max_lines])
+                    truncated = True
+            if not preview.is_binary and max_chars is not None and max_chars >= 1:
+                if len(text) > max_chars:
+                    text = text[: max_chars - 1] + "…" if max_chars > 1 else text[:max_chars]
+                    truncated = True
+            return prune_empty(
+                {
+                    "name": preview.name,
+                    "path": preview.path,
+                    "mime_type": preview.mime_type,
+                    "language": preview.language,
+                    "is_binary": preview.is_binary,
+                    "truncated": truncated,
+                    "size_bytes": preview.size_bytes,
+                    "text": text if not preview.is_binary else None,
+                }
+            )
+
+        if not chat_id:
+            return error_payload("validation_error", f"chat_id is required for action='{action}'.")
+
+        if action == "list_artifacts":
+            msgs, _ = await backend.chats.get_messages(chat_id)
+            items: list[dict[str, Any]] = []
+            for msg in msgs:
+                if message_id and msg.id != message_id:
+                    continue
+                for art in msg.artifacts:
+                    entry = serialize_artifact(art)
+                    entry["message_id"] = msg.id
+                    entry["ordinal"] = msg.ordinal
+                    items.append(entry)
+            return {"chat_id": chat_id, "artifacts": items}
+
+        if action == "download_artifact":
+            if not artifact_id:
+                return error_payload(
+                    "validation_error", "artifact_id (or name) is required for download_artifact."
+                )
+            msgs, _ = await backend.chats.get_messages(chat_id)
+            art = _find_artifact(msgs, artifact_id=artifact_id, message_id=message_id)
+            if art is None:
+                return error_payload("artifact_not_found", f"Unknown artifact: {artifact_id}")
+            rec = await backend.downloads.download_artifact(chat_id, art, filename=filename)
+            return {"download": serialize_download(rec)}
+
+        if action == "chat_attachments":
+            atts = await backend.downloads.list_chat_attachments(chat_id)
+            return {
+                "chat_id": chat_id,
+                "attachments": [serialize_user_attachment(a) for a in atts],
+            }
+
+        if action == "download_attachment":
+            if not attachment_name:
+                return error_payload(
+                    "validation_error", "attachment_name is required for download_attachment."
+                )
+            rec = await backend.downloads.download_user_attachment(chat_id, attachment_name)
+            return {"download": serialize_download(rec)}
+
+        return error_payload("validation_error", f"Unsupported action: {action}")
+    except Exception as exc:
+        return format_error(exc)
