@@ -12,6 +12,7 @@ from pathlib import Path
 
 from siopechat_backend import AppPaths
 
+from . import __version__
 from .config import PROJECT_DIR_NAME, PolicyManager, resolve_cli_cap, write_init_files
 from .server import create_server
 
@@ -75,6 +76,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--verbose",
         action="store_true",
         help="Enable debug logging to stderr",
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
     )
     return parser
 

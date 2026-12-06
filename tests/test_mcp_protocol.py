@@ -99,6 +99,9 @@ class McpProtocolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args.host, "127.0.0.1")
         self.assertEqual(args.port, 8765)
         self.assertFalse(args.read_only)
+        with self.assertRaises(SystemExit) as cm:
+            build_parser().parse_args(["--version"])
+        self.assertEqual(cm.exception.code, 0)
 
     async def test_live_client_server_memory_streams_roundtrip(self) -> None:
         import anyio
