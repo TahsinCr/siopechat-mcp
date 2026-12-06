@@ -24,7 +24,7 @@ def _tool_data(result: Any) -> dict:
 class McpProtocolTests(unittest.IsolatedAsyncioTestCase):
     async def test_tools_resources_annotations_and_read_only_enforcement(self) -> None:
         registry = FakeProviderRegistry()
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
                 await backend.accounts.add_from_cookies(
                     WebAIProviderType.CHATGPT, {"session": "tok"}, label="main"
@@ -105,7 +105,7 @@ class McpProtocolTests(unittest.IsolatedAsyncioTestCase):
         from mcp.client.session import ClientSession
         from mcp.shared.memory import create_client_server_memory_streams
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             server = create_server(data_dir=tmp)
             async with create_client_server_memory_streams() as (
                 (client_read, client_write),

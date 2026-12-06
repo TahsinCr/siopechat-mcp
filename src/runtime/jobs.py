@@ -151,7 +151,7 @@ class AskJobManager:
             and wait_seconds > 0
         )
         if rec.status in ("queued", "running") and valid_wait and rec.task is not None:
-            with contextlib.suppress(TimeoutError, asyncio.CancelledError):
+            with contextlib.suppress(asyncio.TimeoutError, TimeoutError, asyncio.CancelledError):
                 await asyncio.wait_for(asyncio.shield(rec.task), timeout=float(wait_seconds))
 
         if rec.status == "completed":
