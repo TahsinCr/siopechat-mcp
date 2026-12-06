@@ -93,6 +93,8 @@ class SerializerTests(unittest.TestCase):
         )
         default_out = serialize_message(msg, max_chars=11)
         self.assertEqual(default_out["text"], "Hello worl…")
+        self.assertTrue(default_out["text_truncated"])
+        self.assertEqual(default_out["text_chars"], len("Hello world response"))
         self.assertNotIn("thinking", default_out)
         self.assertNotIn("parts", default_out)
         self.assertNotIn("sources", default_out)
@@ -115,7 +117,15 @@ class SerializerTests(unittest.TestCase):
             include_sources=True,
             include_source_snippets=True,
         )
+        self.assertNotIn("text_truncated", full_out)
+        self.assertNotIn("text_chars", full_out)
+        self.assertNotIn("thinking_truncated", full_out)
+        self.assertNotIn("thinking_chars", full_out)
         self.assertEqual(full_out["thinking"], "Secret chain of thought")
+
+        trunc_thinking_out = serialize_message(msg, include_thinking=True, max_chars=10)
+        self.assertTrue(trunc_thinking_out["thinking_truncated"])
+        self.assertEqual(trunc_thinking_out["thinking_chars"], len("Secret chain of thought"))
         self.assertEqual(len(full_out["parts"]), 2)
         self.assertEqual(full_out["sources"][0]["snippet"], "Long snippet text")
 

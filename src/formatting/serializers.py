@@ -197,6 +197,7 @@ def serialize_message(
     fields: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Serialize a chat message with noisy blocks excluded by default."""
+    was_truncated = max_chars is not None and max_chars >= 1 and len(msg.text) > max_chars
     data: dict[str, Any] = {
         "id": msg.id,
         "ordinal": msg.ordinal,
@@ -205,10 +206,17 @@ def serialize_message(
         "model": msg.model,
         "effort": msg.effort,
     }
+    if was_truncated:
+        data["text_truncated"] = True
+        data["text_chars"] = len(msg.text)
     if include_thinking:
         thinking_chunks = [p.text for p in msg.parts if p.kind == "thinking" and p.text]
         if thinking_chunks:
-            data["thinking"] = truncate_text("\n\n".join(thinking_chunks), max_chars)
+            thinking_text = "\n\n".join(thinking_chunks)
+            data["thinking"] = truncate_text(thinking_text, max_chars)
+            if max_chars is not None and max_chars >= 1 and len(thinking_text) > max_chars:
+                data["thinking_truncated"] = True
+                data["thinking_chars"] = len(thinking_text)
     if include_parts and msg.parts:
         data["parts"] = [
             prune_empty({"id": p.id, "kind": p.kind, "text": truncate_text(p.text, max_chars)})

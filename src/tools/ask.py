@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
+from pydantic import Field
 
 from ..formatting.errors import error_payload, format_error
 from ..runtime.ask_runner import (
@@ -22,27 +23,90 @@ from ..runtime.context import get_app_context, get_runtime_settings, validate_po
 
 
 async def siope_ask(
-    prompt: str = "",
-    action: Literal["send", "edit", "retry", "cancel", "status", "collect"] = "send",
-    chat_id: str | None = None,
-    message_id: str | None = None,
-    job_id: str | None = None,
-    account: str | None = None,
-    provider: str | None = None,
-    accounts: list[str] | None = None,
-    providers: list[str] | None = None,
-    project_id: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    tool: Literal["none", "web", "research", "image"] | None = None,
-    attachments: list[str] | None = None,
-    temporary: bool = False,
-    background: bool = False,
-    wait_seconds: float | None = None,
-    include_thinking: bool = False,
-    include_sources: bool = True,
-    include_source_snippets: bool = False,
-    tool_timeout: float | None = None,
+    prompt: Annotated[
+        str,
+        Field(description="Message text to send (required for send/edit)."),
+    ] = "",
+    action: Annotated[
+        Literal["send", "edit", "retry", "cancel", "status", "collect"],
+        Field(description="'send', 'edit', 'retry', 'cancel', 'status', or 'collect' (background jobs)."),
+    ] = "send",
+    chat_id: Annotated[
+        str | None,
+        Field(description="Existing chat ID to continue/edit/retry/cancel; omit to start a new chat."),
+    ] = None,
+    message_id: Annotated[
+        str | None,
+        Field(description="Target message ID (required for edit/retry)."),
+    ] = None,
+    job_id: Annotated[
+        str | None,
+        Field(description="Background job ID (required for status/collect/cancel)."),
+    ] = None,
+    account: Annotated[
+        str | None,
+        Field(description="Single target account key/label (e.g. 'gemini:gemini')."),
+    ] = None,
+    provider: Annotated[
+        str | None,
+        Field(description="Single target provider ('chatgpt','claude','gemini','grok')."),
+    ] = None,
+    accounts: Annotated[
+        list[str] | None,
+        Field(description="Multiple account keys for parallel fan-out."),
+    ] = None,
+    providers: Annotated[
+        list[str] | None,
+        Field(description="Multiple providers for parallel fan-out."),
+    ] = None,
+    project_id: Annotated[
+        str | None,
+        Field(description="Project ID to place a new chat into."),
+    ] = None,
+    model: Annotated[
+        str | None,
+        Field(description="Model ID (see siope_accounts action='models'); omit for default."),
+    ] = None,
+    effort: Annotated[
+        str | None,
+        Field(description="Reasoning effort (e.g. 'standard','medium','extended'); omit for default."),
+    ] = None,
+    tool: Annotated[
+        Literal["none", "web", "research", "image"] | None,
+        Field(description="Provider tool mode: 'none', 'web', 'research', or 'image'."),
+    ] = None,
+    attachments: Annotated[
+        list[str] | None,
+        Field(description="Local file paths to upload with the prompt."),
+    ] = None,
+    temporary: Annotated[
+        bool,
+        Field(description="Use an ephemeral/temporary chat (not saved to history)."),
+    ] = False,
+    background: Annotated[
+        bool,
+        Field(description="Run asynchronously and return a job_id immediately."),
+    ] = False,
+    wait_seconds: Annotated[
+        float | None,
+        Field(description="Max seconds to wait before handing off to a background job_id."),
+    ] = None,
+    include_thinking: Annotated[
+        bool,
+        Field(description="Include model reasoning/thinking text in the reply."),
+    ] = False,
+    include_sources: Annotated[
+        bool,
+        Field(description="Include web citation links in the reply."),
+    ] = True,
+    include_source_snippets: Annotated[
+        bool,
+        Field(description="Include citation snippet text."),
+    ] = False,
+    tool_timeout: Annotated[
+        float | None,
+        Field(description="Per-request timeout in seconds."),
+    ] = None,
     ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """Prompt WebAI providers (foreground, parallel, or background), edit/retry/cancel, or collect jobs."""

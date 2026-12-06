@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
+from pydantic import Field
 
 from ..formatting.errors import error_payload, format_error
 from ..formatting.serializers import prune_empty, serialize_account, serialize_model
@@ -13,15 +14,41 @@ from ..runtime.context import deny_if_capped, get_app_context, get_runtime_setti
 
 
 async def siope_accounts(
-    action: Literal[
-        "list", "models", "sync", "verify", "rename", "preferences", "enable", "disable", "delete"
+    action: Annotated[
+        Literal[
+            "list", "models", "sync", "verify", "rename", "preferences", "enable", "disable", "delete"
+        ],
+        Field(
+            description=(
+                "'list', 'models' (catalog), 'sync', 'verify', 'rename', 'preferences', "
+                "'enable', 'disable', or 'delete'."
+            )
+        ),
     ] = "list",
-    account: str | None = None,
-    new_label: str | None = None,
-    default_model: str | None = None,
-    default_effort: str | None = None,
-    force_refresh: bool = False,
-    fields: list[str] | None = None,
+    account: Annotated[
+        str | None,
+        Field(description="Account key/label (e.g. 'chatgpt:main'); omit for all accounts."),
+    ] = None,
+    new_label: Annotated[
+        str | None,
+        Field(description="New label for action='rename'."),
+    ] = None,
+    default_model: Annotated[
+        str | None,
+        Field(description="Default model ID for action='preferences'."),
+    ] = None,
+    default_effort: Annotated[
+        str | None,
+        Field(description="Default reasoning effort for action='preferences'."),
+    ] = None,
+    force_refresh: Annotated[
+        bool,
+        Field(description="Force remote refresh for action='models'."),
+    ] = False,
+    fields: Annotated[
+        list[str] | None,
+        Field(description="Optional item keys to keep for token savings."),
+    ] = None,
     ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """Manage accounts, fetch models, set default preferences, verify sessions, and sync metadata."""

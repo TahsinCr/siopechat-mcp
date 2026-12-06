@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
+from pydantic import Field
 
 from ..config import EffectivePolicy
 from ..formatting.errors import error_payload, format_error
@@ -36,26 +37,67 @@ async def _read_single_chat(
     sync: bool,
     fields: list[str] | None,
 ) -> dict[str, Any]:
-    summary, (msgs, total) = await asyncio.gather(
-        backend.chats.get_summary(chat_id),
-        backend.chats.get_messages(
-            chat_id,
-            tail=tail,
-            head=head,
-            from_ordinal=from_ordinal,
-            to_ordinal=to_ordinal,
-            roles=roles,
-            sync=sync,
-        ),
-    )
-    has_older = bool(msgs) and msgs[0].ordinal > 0
-    has_newer = bool(msgs) and (msgs[-1].ordinal + 1) < total
+    is_filtered = from_ordinal is not None or to_ordinal is not None or bool(roles)
+    if is_filtered:
+        if sync:
+            msgs, matched_total = await backend.chats.get_messages(
+                chat_id,
+                tail=tail,
+                head=head,
+                from_ordinal=from_ordinal,
+                to_ordinal=to_ordinal,
+                roles=roles,
+                sync=True,
+            )
+            summary, (last_msgs, chat_total) = await asyncio.gather(
+                backend.chats.get_summary(chat_id),
+                backend.chats.get_messages(chat_id, tail=1, sync=False),
+            )
+        else:
+            summary, (msgs, matched_total), (last_msgs, chat_total) = await asyncio.gather(
+                backend.chats.get_summary(chat_id),
+                backend.chats.get_messages(
+                    chat_id,
+                    tail=tail,
+                    head=head,
+                    from_ordinal=from_ordinal,
+                    to_ordinal=to_ordinal,
+                    roles=roles,
+                    sync=False,
+                ),
+                backend.chats.get_messages(chat_id, tail=1, sync=False),
+            )
+        last_ord = last_msgs[-1].ordinal if last_msgs else (chat_total - 1)
+        has_older = bool(msgs) and msgs[0].ordinal > 0
+        has_newer = bool(msgs) and msgs[-1].ordinal < last_ord
+    else:
+        summary, (msgs, chat_total) = await asyncio.gather(
+            backend.chats.get_summary(chat_id),
+            backend.chats.get_messages(
+                chat_id,
+                tail=tail,
+                head=head,
+                from_ordinal=from_ordinal,
+                to_ordinal=to_ordinal,
+                roles=roles,
+                sync=sync,
+            ),
+        )
+        matched_total = chat_total
+        has_older = bool(msgs) and msgs[0].ordinal > 0
+        has_newer = bool(msgs) and tail is None and (msgs[-1].ordinal + 1) < chat_total
+
     return prune_empty(
         {
             "chat": serialize_chat_summary(summary),
-            "total_messages": total,
+            "total_messages": chat_total,
+            "matched_messages": (
+                matched_total if (is_filtered and matched_total != chat_total) else None
+            ),
+            "returned_messages": len(msgs) if len(msgs) != chat_total else None,
             "has_older": has_older,
             "has_newer": has_newer,
+            "next_from_ordinal": (msgs[-1].ordinal + 1) if has_newer else None,
             "messages": [
                 serialize_message(
                     m,
@@ -161,32 +203,117 @@ async def _list_chats(
 
 
 async def siope_chats(
-    action: Literal[
-        "list", "read", "create", "rename", "delete", "branch", "move", "export"
+    action: Annotated[
+        Literal["list", "read", "create", "rename", "delete", "branch", "move", "export"],
+        Field(
+            description=(
+                "Operation: 'list', 'read', 'export', 'create', 'rename', 'delete', "
+                "'branch', or 'move'."
+            )
+        ),
     ] = "list",
-    account: str | None = None,
-    chat_id: str | None = None,
-    chat_ids: list[str] | None = None,
-    project_id: str | None = None,
-    title: str | None = None,
-    message_id: str | None = None,
-    temporary: bool = False,
-    limit: int | None = None,
-    offset: int = 0,
-    tail: int | None = None,
-    head: int | None = None,
-    from_ordinal: int | None = None,
-    to_ordinal: int | None = None,
-    roles: list[str] | None = None,
-    max_chars_per_message: int | None = None,
-    include_thinking: bool = False,
-    include_parts: bool = False,
-    include_sources: bool = False,
-    include_source_snippets: bool = False,
-    sync: bool = False,
-    export_format: Literal["markdown", "json"] = "markdown",
-    destination: str | None = None,
-    fields: list[str] | None = None,
+    account: Annotated[
+        str | None,
+        Field(description="Account key (e.g. 'chatgpt:main') or label; omit for all/default."),
+    ] = None,
+    chat_id: Annotated[
+        str | None,
+        Field(description="Chat ID for read/export/rename/delete/branch/move."),
+    ] = None,
+    chat_ids: Annotated[
+        list[str] | None,
+        Field(description="Read multiple chats in parallel (action='read' only)."),
+    ] = None,
+    project_id: Annotated[
+        str | None,
+        Field(description="Filter by project (list) or target project (create/move)."),
+    ] = None,
+    title: Annotated[
+        str | None,
+        Field(description="Chat title for create/rename/branch."),
+    ] = None,
+    message_id: Annotated[
+        str | None,
+        Field(description="Source message ID for action='branch'."),
+    ] = None,
+    temporary: Annotated[
+        bool,
+        Field(description="For action='create': create an ephemeral/temporary chat."),
+    ] = False,
+    limit: Annotated[
+        int | None,
+        Field(description="For action='list' only: max chats to return."),
+    ] = None,
+    offset: Annotated[
+        int,
+        Field(description="For action='list' only: pagination offset."),
+    ] = 0,
+    tail: Annotated[
+        int | None,
+        Field(description="For action='read': last N messages (omit to read full chat)."),
+    ] = None,
+    head: Annotated[
+        int | None,
+        Field(description="For action='read': first N messages (omit to read full chat)."),
+    ] = None,
+    from_ordinal: Annotated[
+        int | None,
+        Field(
+            description=(
+                "For action='read' range: 0-based inclusive start ordinal (first message is 0). "
+                "Omit to read the full chat."
+            )
+        ),
+    ] = None,
+    to_ordinal: Annotated[
+        int | None,
+        Field(description="For action='read' range: 0-based inclusive end ordinal. Omit to read the full chat."),
+    ] = None,
+    roles: Annotated[
+        list[str] | None,
+        Field(description="For action='read': filter by roles (e.g. ['user','assistant']). Omit for all."),
+    ] = None,
+    max_chars_per_message: Annotated[
+        int | None,
+        Field(
+            description=(
+                "For action='read' preview only: truncate each message text to N chars. "
+                "Omit for full untruncated text."
+            )
+        ),
+    ] = None,
+    include_thinking: Annotated[
+        bool,
+        Field(description="For action='read': include model reasoning/thinking text."),
+    ] = False,
+    include_parts: Annotated[
+        bool,
+        Field(description="For action='read': include raw structured message parts."),
+    ] = False,
+    include_sources: Annotated[
+        bool,
+        Field(description="For action='read': include web citation links."),
+    ] = False,
+    include_source_snippets: Annotated[
+        bool,
+        Field(description="For action='read': include citation snippet text (requires include_sources=True)."),
+    ] = False,
+    sync: Annotated[
+        bool,
+        Field(description="Refresh from remote provider before reading/listing (default uses local cache)."),
+    ] = False,
+    export_format: Annotated[
+        Literal["markdown", "json"],
+        Field(description="For action='export': output format ('markdown' or 'json')."),
+    ] = "markdown",
+    destination: Annotated[
+        str | None,
+        Field(description="For action='export': optional output file path."),
+    ] = None,
+    fields: Annotated[
+        list[str] | None,
+        Field(description="Optional item keys to keep for token savings."),
+    ] = None,
     ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """List chats, read windowed message history (single or batch), or manage chat lifecycle."""

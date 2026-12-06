@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
+from pydantic import Field
 
 from ..formatting.errors import error_payload, format_error
 from ..formatting.serializers import prune_empty, serialize_account
@@ -13,13 +14,36 @@ from ..runtime.context import get_app_context, get_runtime_settings, validate_po
 
 
 async def siope_auth(
-    mode: Literal["cookies", "login", "manual"] = "cookies",
-    provider: str = "all",
-    browser: str | None = None,
-    profile: str | None = None,
-    label: str | None = None,
-    cookies_path: str | None = None,
-    timeout: float = 300.0,
+    mode: Annotated[
+        Literal["cookies", "login", "manual"],
+        Field(
+            description="'cookies' (browser import), 'login' (interactive browser), or 'manual' (JSON file)."
+        ),
+    ] = "cookies",
+    provider: Annotated[
+        str,
+        Field(description="Provider ('chatgpt','claude','gemini','grok') or 'all'."),
+    ] = "all",
+    browser: Annotated[
+        str | None,
+        Field(description="Browser name (e.g. 'chrome','firefox'); omit for OS default."),
+    ] = None,
+    profile: Annotated[
+        str | None,
+        Field(description="Browser profile name; omit for default profile."),
+    ] = None,
+    label: Annotated[
+        str | None,
+        Field(description="Optional custom account label."),
+    ] = None,
+    cookies_path: Annotated[
+        str | None,
+        Field(description="Path to JSON cookie file (required for mode='manual')."),
+    ] = None,
+    timeout: Annotated[
+        float,
+        Field(description="Timeout in seconds for mode='login'."),
+    ] = 300.0,
     ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """Authenticate web AI accounts from browser cookies, interactive login, or JSON file."""

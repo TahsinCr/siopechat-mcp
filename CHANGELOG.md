@@ -7,10 +7,20 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- Add concise one-line `Field(description=...)` metadata across all 90 parameters of the 8 MCP tools (`siope_auth`, `siope_accounts`, `siope_ask`, `siope_chats`, `siope_projects`, `siope_search`, `siope_research`, `siope_files`) and enforce non-empty parameter descriptions in `tests/test_mcp_protocol.py`.
+- Add zero-overhead truncation markers (`text_truncated`/`text_chars`, `thinking_truncated`/`thinking_chars`) to `serialize_message` only when `max_chars` truncates content, and `matched_messages`/`returned_messages`/`next_from_ordinal` to `siope_chats(action="read")` only when filtering or pagination applies (`tests/test_serializers.py`, `tests/test_tools_core.py`).
+
 ### Changed
 
 - Update `siopechat-mcp.rb` and `PKGBUILD` with the published PyPI `1.0.0` sdist SHA-256 checksum.
 - Add `siopechat-mcp.wxs`, `windows-msi` job in `.github/workflows/release.yml`, and align `winget.yaml` with `InstallerType: msi` for future Windows releases.
+- Clarify `siope_chats` tool description and server `instructions` to distinguish full-chat reads (omitting window/truncation args, 0-based ordinals, `action="export"` for large chats, `include_thinking=true`) from bounded previews (`tail`/`head`/`max_chars_per_message`).
+
+### Fixed
+
+- Fix `siope_chats(action="read")` returning filtered slice counts as `total_messages` and false `has_newer=false` when `from_ordinal`, `to_ordinal`, or `roles` are supplied; `total_messages` and `has_newer` now reflect the true unfiltered chat length and last ordinal.
 
 ## [1.0.0] - 2026-12-06
 

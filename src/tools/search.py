@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
+from pydantic import Field
 
 from ..formatting.errors import error_payload, format_error
 from ..formatting.serializers import serialize_search_result
@@ -20,12 +21,30 @@ from ..runtime.context import (
 
 
 async def siope_search(
-    query: str,
-    scope: Literal["all", "chats", "messages", "projects", "artifacts", "sources"] = "all",
-    account: str | None = None,
-    chat_id: str | None = None,
-    limit: int | None = None,
-    fields: list[str] | None = None,
+    query: Annotated[
+        str,
+        Field(description="Search keywords (local SQLite full-text search)."),
+    ],
+    scope: Annotated[
+        Literal["all", "chats", "messages", "projects", "artifacts", "sources"],
+        Field(description="'all', 'chats', 'messages', 'projects', 'artifacts', or 'sources'."),
+    ] = "all",
+    account: Annotated[
+        str | None,
+        Field(description="Optional account key/label filter."),
+    ] = None,
+    chat_id: Annotated[
+        str | None,
+        Field(description="Optional chat ID filter."),
+    ] = None,
+    limit: Annotated[
+        int | None,
+        Field(description="Max results to return; omit for all matches."),
+    ] = None,
+    fields: Annotated[
+        list[str] | None,
+        Field(description="Optional item keys to keep for token savings."),
+    ] = None,
     ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """Search local SQLite index across chats, messages, projects, artifacts, and sources."""

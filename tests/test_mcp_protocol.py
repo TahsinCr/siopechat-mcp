@@ -49,6 +49,13 @@ class McpProtocolTests(unittest.IsolatedAsyncioTestCase):
                     },
                 )
                 by_name = {t.name: t for t in tools}
+                for tool in tools:
+                    props = (tool.input_schema or {}).get("properties", {})
+                    for prop_name, prop_schema in props.items():
+                        self.assertTrue(
+                            bool(prop_schema.get("description", "").strip()),
+                            f"{tool.name}.{prop_name} missing description",
+                        )
                 self.assertTrue(by_name["siope_search"].annotations.read_only_hint)
                 self.assertTrue(by_name["siope_accounts"].annotations.read_only_hint)
 

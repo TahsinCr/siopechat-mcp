@@ -24,7 +24,12 @@ _SERVER_INSTRUCTIONS = (
     "2. Asking: Call `siope_ask(prompt=...)` for single queries, pass `accounts`/`providers` for parallel fan-out, "
     "or set `background=True` (or `wait_seconds`) for slow/multi-chat runs and retrieve results later via `siope_ask(action='collect', job_id=...)`.\n"
     "3. Concurrency: Each account supports at most 2 active chats concurrently (queued automatically beyond 2); there is no global limit across different accounts.\n"
-    "4. Token discipline: Prefer `fields` projection and windowed reads (`tail`/`head`/`limit`) in `siope_chats` and `siope_search`.\n"
+    "4. Token discipline & reading chats: Use `fields` projection and `tail`/`head`/`max_chars_per_message` "
+    "for quick previews or browsing (`siope_chats`, `siope_search`). When asked to read a full chat, call "
+    "`siope_chats(action='read', chat_id=...)` with NO `tail`/`head`/`from_ordinal`/`to_ordinal`/`max_chars_per_message` "
+    "(ordinals are 0-based: `0..total_messages-1`), or use `siope_chats(action='export', chat_id=...)` for very long chats. "
+    "Pass `include_thinking=true` when the user asks to inspect reasoning; if `text_truncated` or `thinking_truncated` is true, "
+    "re-read without `max_chars_per_message`. If `has_newer=true`, continue from `next_from_ordinal`.\n"
     "5. Policy & defaults: Read `siope://policy` for active workspace/account/project/chat permissions (`deny`/`read-only`/`ephemeral`/`read-write`) and defaults (`default_account`, `default_model`, `default_effort`).\n"
     "6. Artifacts & recovery: Artifacts return metadata and links only—inspect on demand with `siope_files`. Follow returned error `hint` values (e.g. start a new chat without `chat_id` on `chat_rate_limit`, shorten/attach files on `prompt_too_long`)."
 )

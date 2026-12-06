@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
+from pydantic import Field
 
 from ..config import EffectivePolicy
 from ..formatting.errors import error_payload, format_error
@@ -77,25 +78,57 @@ async def _list_projects(
 
 
 async def siope_projects(
-    action: Literal[
-        "list",
-        "get",
-        "create",
-        "rename",
-        "delete",
-        "set_instructions",
-        "attachments",
-        "attach",
-        "detach",
+    action: Annotated[
+        Literal[
+            "list",
+            "get",
+            "create",
+            "rename",
+            "delete",
+            "set_instructions",
+            "attachments",
+            "attach",
+            "detach",
+        ],
+        Field(
+            description=(
+                "'list', 'get' (with instructions/files), 'create', 'rename', 'delete', "
+                "'set_instructions', 'attachments', 'attach', or 'detach'."
+            )
+        ),
     ] = "list",
-    account: str | None = None,
-    project_id: str | None = None,
-    name: str | None = None,
-    instructions: str | None = None,
-    file_path: str | None = None,
-    attachment_id: str | None = None,
-    sync: bool = False,
-    fields: list[str] | None = None,
+    account: Annotated[
+        str | None,
+        Field(description="Account key/label; omit for all/default."),
+    ] = None,
+    project_id: Annotated[
+        str | None,
+        Field(description="Project ID (required except for list/create)."),
+    ] = None,
+    name: Annotated[
+        str | None,
+        Field(description="Project name for create/rename."),
+    ] = None,
+    instructions: Annotated[
+        str | None,
+        Field(description="System instructions text for create/set_instructions."),
+    ] = None,
+    file_path: Annotated[
+        str | None,
+        Field(description="Local file path to upload for action='attach'."),
+    ] = None,
+    attachment_id: Annotated[
+        str | None,
+        Field(description="Attachment ID to remove for action='detach'."),
+    ] = None,
+    sync: Annotated[
+        bool,
+        Field(description="Refresh from remote provider before listing/getting."),
+    ] = False,
+    fields: Annotated[
+        list[str] | None,
+        Field(description="Optional item keys to keep for token savings."),
+    ] = None,
     ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """List or inspect provider projects, instructions, and project file attachments."""

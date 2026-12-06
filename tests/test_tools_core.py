@@ -176,9 +176,47 @@ class CoreToolsTests(unittest.IsolatedAsyncioTestCase):
                         },
                     )
                 )
-                self.assertEqual(read_tail["total_messages"], 2)
+                self.assertEqual(read_tail["total_messages"], 4)
+                self.assertEqual(read_tail["matched_messages"], 2)
+                self.assertEqual(read_tail["returned_messages"], 2)
                 self.assertEqual(len(read_tail["messages"]), 2)
                 self.assertTrue(read_tail["messages"][0]["text"].endswith("…"))
+                self.assertTrue(read_tail["messages"][0]["text_truncated"])
+                self.assertGreater(read_tail["messages"][0]["text_chars"], 12)
+
+                read_full = _tool_data(
+                    await server.call_tool(
+                        "siope_chats",
+                        {"action": "read", "chat_id": ask1["chat_id"]},
+                    )
+                )
+                self.assertEqual(read_full["total_messages"], 4)
+                self.assertEqual([m["ordinal"] for m in read_full["messages"]], [0, 1, 2, 3])
+                self.assertFalse(read_full["has_older"])
+                self.assertFalse(read_full["has_newer"])
+                self.assertNotIn("returned_messages", read_full)
+                self.assertNotIn("matched_messages", read_full)
+                self.assertNotIn("next_from_ordinal", read_full)
+                self.assertNotIn("text_truncated", read_full["messages"][0])
+                self.assertNotIn("text_chars", read_full["messages"][0])
+
+                read_range = _tool_data(
+                    await server.call_tool(
+                        "siope_chats",
+                        {
+                            "action": "read",
+                            "chat_id": ask1["chat_id"],
+                            "from_ordinal": 1,
+                            "to_ordinal": 2,
+                        },
+                    )
+                )
+                self.assertEqual(read_range["total_messages"], 4)
+                self.assertEqual(read_range["matched_messages"], 2)
+                self.assertEqual(read_range["returned_messages"], 2)
+                self.assertTrue(read_range["has_older"])
+                self.assertTrue(read_range["has_newer"])
+                self.assertEqual(read_range["next_from_ordinal"], 3)
 
                 # siope_projects list omits instructions, get includes instructions + attachments
                 created_proj = _tool_data(

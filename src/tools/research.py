@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
+from pydantic import Field
 
 from ..formatting.errors import error_payload, format_error
 from ..formatting.serializers import prune_empty, serialize_research
@@ -18,10 +19,22 @@ from ..runtime.context import (
 
 
 async def siope_research(
-    action: Literal["start", "status", "pause", "cancel", "wait"] = "status",
-    chat_id: str = "",
-    message_id: str = "",
-    timeout: float = 300.0,
+    action: Annotated[
+        Literal["start", "status", "pause", "cancel", "wait"],
+        Field(description="'start', 'status', 'pause', 'cancel', or 'wait'."),
+    ] = "status",
+    chat_id: Annotated[
+        str,
+        Field(description="Chat ID containing the Deep Research message."),
+    ] = "",
+    message_id: Annotated[
+        str,
+        Field(description="Assistant message ID with the Deep Research plan."),
+    ] = "",
+    timeout: Annotated[
+        float,
+        Field(description="Max seconds to wait for action='wait'."),
+    ] = 300.0,
     ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """Control or inspect Deep Research execution on a target response message."""

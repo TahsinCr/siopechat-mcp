@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
+from pydantic import Field
 
 from ..formatting.errors import error_payload, format_error
 from ..formatting.serializers import (
@@ -42,25 +43,66 @@ async def _resolve_chat_artifact(
 
 
 async def siope_files(
-    action: Literal[
-        "list_artifacts",
-        "download_artifact",
-        "read_preview",
-        "list_downloads",
-        "chat_attachments",
-        "download_attachment",
+    action: Annotated[
+        Literal[
+            "list_artifacts",
+            "download_artifact",
+            "read_preview",
+            "list_downloads",
+            "chat_attachments",
+            "download_attachment",
+        ],
+        Field(
+            description=(
+                "'list_artifacts', 'download_artifact', 'read_preview', 'list_downloads', "
+                "'chat_attachments', or 'download_attachment'."
+            )
+        ),
     ] = "list_artifacts",
-    chat_id: str | None = None,
-    message_id: str | None = None,
-    artifact_id: str | None = None,
-    attachment_name: str | None = None,
-    path: str | None = None,
-    filename: str | None = None,
-    account: str | None = None,
-    limit: int | None = None,
-    max_bytes: int = 65536,
-    max_lines: int | None = None,
-    max_chars: int | None = None,
+    chat_id: Annotated[
+        str | None,
+        Field(description="Chat ID for artifact/attachment actions."),
+    ] = None,
+    message_id: Annotated[
+        str | None,
+        Field(description="Optional message ID to narrow artifact lookup."),
+    ] = None,
+    artifact_id: Annotated[
+        str | None,
+        Field(description="Artifact ID for download_artifact or read_preview."),
+    ] = None,
+    attachment_name: Annotated[
+        str | None,
+        Field(description="Attachment filename for download_attachment."),
+    ] = None,
+    path: Annotated[
+        str | None,
+        Field(description="Local file path for read_preview."),
+    ] = None,
+    filename: Annotated[
+        str | None,
+        Field(description="Optional output filename when downloading."),
+    ] = None,
+    account: Annotated[
+        str | None,
+        Field(description="Account filter for list_downloads."),
+    ] = None,
+    limit: Annotated[
+        int | None,
+        Field(description="Max items for list_downloads."),
+    ] = None,
+    max_bytes: Annotated[
+        int,
+        Field(description="Max bytes to read for read_preview (default 65536)."),
+    ] = 65536,
+    max_lines: Annotated[
+        int | None,
+        Field(description="Optional max lines for read_preview."),
+    ] = None,
+    max_chars: Annotated[
+        int | None,
+        Field(description="Optional max chars for read_preview."),
+    ] = None,
     ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """List artifact links/metadata, download files, or read bounded text/code previews."""
