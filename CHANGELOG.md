@@ -7,6 +7,10 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed
+
+- Update `siopechat-mcp.rb` and `PKGBUILD` with the published PyPI `1.0.0` sdist SHA-256 checksum.
+
 ## [1.0.0] - 2026-12-06
 
 ### Added
