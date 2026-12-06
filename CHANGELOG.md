@@ -7,6 +7,8 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-06
+
 ### Added
 
 - Add concise one-line `Field(description=...)` metadata across all 90 parameters of the 8 MCP tools (`siope_auth`, `siope_accounts`, `siope_ask`, `siope_chats`, `siope_projects`, `siope_search`, `siope_research`, `siope_files`) and enforce non-empty parameter descriptions in `tests/test_mcp_protocol.py`.
