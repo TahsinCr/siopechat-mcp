@@ -161,3 +161,61 @@ class SerializerTests(unittest.TestCase):
         self.assertEqual(unsent["error"]["provider"], "grok")
         self.assertIs(unsent["error"]["message_submitted"], False)
         self.assertIn("retried safely", unsent["error"]["hint"])
+
+    def test_format_error_covers_profile_cdp_remote_os_and_sanitizes_secrets(self) -> None:
+        from webaiprovider.accounts.cdp import DevToolsError
+        from webaiprovider.base import Capability
+        from webaiprovider.errors import (
+            AuthenticationError,
+            FeatureUnavailable,
+            ProfileDatabaseError,
+            ProfileKeyringError,
+            ProfileNotFoundError,
+            ProfileSessionNotFoundError,
+            RemoteNotFound,
+        )
+
+        db_err = format_error(ProfileDatabaseError())
+        self.assertEqual(db_err["error"]["code"], "auth_profile_locked")
+
+        key_err = format_error(ProfileKeyringError(), provider="claude")
+        self.assertEqual(key_err["error"]["code"], "profile_keyring_error")
+        self.assertIn("mode='login'", key_err["error"]["hint"])
+
+        no_sess = format_error(ProfileSessionNotFoundError(), provider="gemini")
+        self.assertEqual(no_sess["error"]["code"], "profile_session_not_found")
+        self.assertIn("gemini", no_sess["error"]["hint"])
+
+        no_prof = format_error(ProfileNotFoundError(), provider="chatgpt")
+        self.assertEqual(no_prof["error"]["code"], "profile_not_found")
+
+        cdp_err = format_error(DevToolsError("Chrome not found"), provider="chatgpt")
+        self.assertEqual(cdp_err["error"]["code"], "cdp_login_error")
+        self.assertEqual(cdp_err["error"]["provider"], "chatgpt")
+
+        auth_err = format_error(AuthenticationError("token invalid"), provider="claude")
+        self.assertEqual(auth_err["error"]["code"], "session_expired")
+
+        not_found = format_error(RemoteNotFound("gone"), provider="chatgpt")
+        self.assertEqual(not_found["error"]["code"], "remote_not_found")
+
+        unavail = format_error(
+            FeatureUnavailable(Capability.CHAT_BRANCH, "unsupported"), provider="grok"
+        )
+        self.assertEqual(unavail["error"]["code"], "feature_unavailable")
+
+        self.assertEqual(format_error(ValueError("bad arg"))["error"]["code"], "validation_error")
+        self.assertEqual(
+            format_error(FileNotFoundError("/missing/file"))["error"]["code"], "file_not_found"
+        )
+        self.assertEqual(format_error(TimeoutError("too slow"))["error"]["code"], "timeout")
+        self.assertEqual(format_error(OSError("disk full"))["error"]["code"], "io_error")
+
+        leaked = format_error(
+            RuntimeError(
+                "Header Bearer super_secret_token_12345 and cookie=raw_session_secret_abc failed"
+            )
+        )
+        self.assertNotIn("super_secret_token_12345", leaked["error"]["message"])
+        self.assertNotIn("raw_session_secret_abc", leaked["error"]["message"])
+        self.assertIn("[REDACTED]", leaked["error"]["message"])

@@ -32,10 +32,12 @@ async def siope_accounts(
         return read_only_error(f"accounts.{action}")
 
     backend = app_ctx.backend
+    resolved_provider: str | None = None
     try:
         if action == "list":
             if account:
                 acc = await backend.accounts.resolve(account)
+                resolved_provider = acc.provider
                 return {"accounts": [serialize_account(acc, fields=fields)]}
             accounts = await backend.accounts.list()
             return {"accounts": [serialize_account(a, fields=fields) for a in accounts]}
@@ -77,6 +79,7 @@ async def siope_accounts(
             return {"synced": all_res}
 
         acc = await backend.accounts.resolve(account)
+        resolved_provider = acc.provider
         if action == "verify":
             res = await backend.accounts.verify(acc.key)
             return prune_empty(
@@ -121,4 +124,4 @@ async def siope_accounts(
 
         return error_payload("validation_error", f"Unsupported action: {action}")
     except Exception as exc:
-        return format_error(exc)
+        return format_error(exc, provider=resolved_provider)

@@ -8,7 +8,7 @@ from mcp.server.mcpserver import Context
 
 from ..errors import error_payload, format_error
 from ..serializers import prune_empty, serialize_research
-from ._common import get_app_context, read_only_error, safe_progress
+from ._common import get_app_context, read_only_error, safe_progress, validate_positive_float
 
 
 async def siope_research(
@@ -24,6 +24,8 @@ async def siope_research(
         return read_only_error(f"research.{action}")
     if not chat_id or not message_id:
         return error_payload("validation_error", "Both chat_id and message_id are required.")
+    if (err_obj := validate_positive_float(timeout, "timeout")) is not None:
+        return err_obj
 
     backend = app_ctx.backend
     try:

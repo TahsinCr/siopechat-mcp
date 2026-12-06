@@ -29,3 +29,5 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Fixed
 
 - Map string `tool` selectors (`"web"`, `"research"`, `"image"`) in `siope_ask` to `webaiprovider` tool instances, align `serialize_research` with `ResearchRecord` fields, fix relative `errors` import in `tools._common`, and support static `siope://accounts` resource reads in `mcp>=2,<3`.
+- Expand `format_error` to sanitize Bearer/cookie secrets and cover all `ProfileError` subclasses, `DevToolsError`, `AuthenticationError`, `RemoteNotFound`, `FeatureUnavailable`, `UnsupportedOperationError`, `ValueError`, `FileNotFoundError`, `PermissionError`, `TimeoutError`, and `OSError`.
+- Fix partial account failure isolation (`return_exceptions=True`) in multi-account `siope_chats(action="list")` and `siope_projects(action="list")`, clean up newly created empty chats when an unsubmitted `siope_ask` fails early, honor `wait_seconds` in multi-target `siope_ask`, validate numeric/string bounds (`limit`, `offset`, `max_bytes`, `timeout`, non-empty `query`), and cancel running backend streams before cancelling background job tasks.

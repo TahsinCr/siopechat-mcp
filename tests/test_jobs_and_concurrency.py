@@ -263,6 +263,109 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 dl_json = json.loads(dl_res[0].content)
                 self.assertEqual(dl_json, {"downloads": []})
 
+    async def test_partial_list_isolation_orphan_cleanup_validation_and_multi_wait(self) -> None:
+        from unittest.mock import patch
+
+        from webaiprovider.errors import PromptTooLong
+
+        registry = FakeProviderRegistry(stream_delay=0.015)
+        with tempfile.TemporaryDirectory() as tmp:
+            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
+                await backend.accounts.add_from_cookies(
+                    WebAIProviderType.CHATGPT, {"session": "tok1"}, label="ok"
+                )
+                await backend.accounts.add_from_cookies(
+                    WebAIProviderType.CLAUDE, {"sessionKey": "tok2"}, label="bad"
+                )
+                c_ok = await backend.chats.create("chatgpt:ok", title="Healthy Chat")
+                p_ok = await backend.projects.create("chatgpt:ok", "Healthy Project")
+                server = create_server(backend=backend)
+
+                # Parameter validation checks across tools
+                for tool_name, payload in (
+                    ("siope_ask", {"prompt": "hi", "wait_seconds": -1}),
+                    ("siope_ask", {"prompt": "hi", "wait_seconds": 0}),
+                    ("siope_chats", {"action": "list", "offset": -1}),
+                    ("siope_chats", {"action": "list", "limit": 0}),
+                    ("siope_search", {"query": "   "}),
+                    ("siope_search", {"query": "x", "limit": 0}),
+                    ("siope_files", {"action": "read_preview", "path": "/tmp/x", "max_bytes": 0}),
+                    (
+                        "siope_research",
+                        {"action": "wait", "chat_id": c_ok.id, "message_id": "m1", "timeout": -1},
+                    ),
+                    ("siope_auth", {"mode": "login", "provider": "chatgpt", "timeout": 0}),
+                ):
+                    res = _tool_data(await server.call_tool(tool_name, payload))
+                    self.assertEqual(res["error"]["code"], "validation_error", (tool_name, payload))
+
+                # Orphan chat cleanup when first send fails before submission
+                orig_send = backend.messages.send
+
+                async def _failing_send(*_args: Any, **_kwargs: Any) -> Any:
+                    raise PromptTooLong(message_submitted=False, provider="ChatGPT")
+                    yield  # pragma: no cover
+
+                with patch.object(backend.messages, "send", side_effect=_failing_send):
+                    fail_ask = _tool_data(
+                        await server.call_tool("siope_ask", {"prompt": "too big", "account": "ok"})
+                    )
+                self.assertEqual(fail_ask["error"]["code"], "prompt_too_long")
+                chats_after = await backend.chats.list("chatgpt:ok")
+                self.assertEqual([c.id for c in chats_after.items], [c_ok.id])
+                backend.messages.send = orig_send  # type: ignore[method-assign]
+
+                # Partial failure isolation in parallel chats.list and projects.list
+                orig_chats_list = backend.chats.list
+                orig_projects_list = backend.projects.list
+
+                async def _chats_list_partial(acc_key: str, **kw: Any) -> Any:
+                    if acc_key == "claude:bad":
+                        raise RuntimeError("Claude temporary error")
+                    return await orig_chats_list(acc_key, **kw)
+
+                async def _projects_list_partial(acc_key: str, **kw: Any) -> Any:
+                    if acc_key == "claude:bad":
+                        raise RuntimeError("Projects unavailable")
+                    return await orig_projects_list(acc_key, **kw)
+
+                with (
+                    patch.object(backend.chats, "list", side_effect=_chats_list_partial),
+                    patch.object(backend.projects, "list", side_effect=_projects_list_partial),
+                ):
+                    listed_chats = _tool_data(
+                        await server.call_tool("siope_chats", {"action": "list"})
+                    )
+                    self.assertEqual([c["id"] for c in listed_chats["chats"]], [c_ok.id])
+                    self.assertEqual(listed_chats["errors"][0]["account"], "claude:bad")
+
+                    listed_projs = _tool_data(
+                        await server.call_tool("siope_projects", {"action": "list"})
+                    )
+                    self.assertEqual([p["id"] for p in listed_projs["projects"]], [p_ok.id])
+                    self.assertEqual(listed_projs["errors"][0]["account"], "claude:bad")
+
+                # Multi-target wait_seconds handoff
+                multi_wait = _tool_data(
+                    await server.call_tool(
+                        "siope_ask",
+                        {
+                            "prompt": "wait handoff",
+                            "accounts": ["ok", "bad"],
+                            "wait_seconds": 0.01,
+                        },
+                    )
+                )
+                self.assertEqual(len(multi_wait["pending_jobs"]), 2)
+                for pjob in multi_wait["pending_jobs"]:
+                    done = _tool_data(
+                        await server.call_tool(
+                            "siope_ask",
+                            {"action": "collect", "job_id": pjob["job_id"], "wait_seconds": 5.0},
+                        )
+                    )
+                    self.assertEqual(done["status"], "completed")
+
 
 if __name__ == "__main__":
     unittest.main()

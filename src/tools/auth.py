@@ -9,7 +9,7 @@ from mcp.server.mcpserver import Context
 
 from ..errors import error_payload, format_error
 from ..serializers import prune_empty, serialize_account
-from ._common import get_app_context, read_only_error
+from ._common import get_app_context, read_only_error, validate_positive_float
 
 
 async def siope_auth(
@@ -26,6 +26,8 @@ async def siope_auth(
     app_ctx = get_app_context(ctx)
     if app_ctx.read_only:
         return read_only_error("siope_auth")
+    if (err_obj := validate_positive_float(timeout, "timeout")) is not None:
+        return err_obj
 
     backend = app_ctx.backend
     prov_arg = (provider or "all").strip().lower()
@@ -80,8 +82,9 @@ async def siope_auth(
         raw_errors = list(res.get("errors", ()))
         if not added and not updated and raw_errors:
             first = raw_errors[0]
-            mapped = format_error(RuntimeError(first), default_code="auth_error", provider=prov_arg)
-            mapped["error"]["errors"] = raw_errors
+            first_exc = first if isinstance(first, Exception) else RuntimeError(str(first))
+            mapped = format_error(first_exc, default_code="auth_error", provider=prov_arg)
+            mapped["error"]["errors"] = [str(e) for e in raw_errors]
             return prune_empty(mapped)
 
         return prune_empty(

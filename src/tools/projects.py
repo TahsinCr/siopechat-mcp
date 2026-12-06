@@ -58,16 +58,28 @@ async def siope_projects(
             if not targets:
                 return {"projects": []}
             lists = await asyncio.gather(
-                *(backend.projects.list(a.key, sync=sync) for a in targets)
+                *(backend.projects.list(a.key, sync=sync) for a in targets),
+                return_exceptions=True,
             )
-            combined = [p for group in lists for p in group]
+            combined = []
+            errors: list[dict[str, Any]] = []
+            for acc_info, group in zip(targets, lists, strict=True):
+                if isinstance(group, Exception):
+                    err = format_error(group, provider=acc_info.provider)["error"]
+                    err["account"] = acc_info.key
+                    errors.append(err)
+                else:
+                    combined.extend(group)
             combined.sort(key=lambda p: (p.updated_at, p.name.lower()), reverse=True)
-            return {
-                "projects": [
-                    serialize_project(p, include_instructions=False, fields=fields)
-                    for p in combined
-                ]
-            }
+            return prune_empty(
+                {
+                    "projects": [
+                        serialize_project(p, include_instructions=False, fields=fields)
+                        for p in combined
+                    ],
+                    "errors": errors or None,
+                }
+            )
 
         if action == "create":
             acc = await backend.accounts.resolve(account)

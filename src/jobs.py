@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -137,14 +138,15 @@ class AskJobManager:
         rec = self._jobs.get(job_id)
         if rec is None:
             return error_payload("job_not_found", f"Unknown background job: {job_id}")
-        if (
-            rec.status in ("queued", "running")
-            and wait_seconds is not None
+        valid_wait = (
+            isinstance(wait_seconds, (int, float))
+            and not isinstance(wait_seconds, bool)
+            and math.isfinite(wait_seconds)
             and wait_seconds > 0
-            and rec.task is not None
-        ):
+        )
+        if rec.status in ("queued", "running") and valid_wait and rec.task is not None:
             with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-                await asyncio.wait_for(asyncio.shield(rec.task), timeout=wait_seconds)
+                await asyncio.wait_for(asyncio.shield(rec.task), timeout=float(wait_seconds))
 
         if rec.status == "completed":
             return {"job_id": rec.job_id, "status": "completed", **(rec.result or {})}
@@ -179,14 +181,14 @@ class AskJobManager:
         rec = self._jobs.get(job_id)
         if rec is None:
             return error_payload("job_not_found", f"Unknown background job: {job_id}")
+        if backend is not None and rec.chat_id and rec.status == "running":
+            with contextlib.suppress(Exception):
+                await backend.messages.cancel(rec.chat_id)
         if rec.task is not None and not rec.task.done():
             rec.task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await rec.task
             rec.status = "cancelled"
-        if backend is not None and rec.chat_id:
-            with contextlib.suppress(Exception):
-                await backend.messages.cancel(rec.chat_id)
         return self.summarize(rec)
 
     async def aclose(self) -> None:

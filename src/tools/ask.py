@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import Any, Literal
 
 from mcp.server.mcpserver import Context
@@ -21,7 +22,12 @@ from ..serializers import (
     serialize_research,
     serialize_source,
 )
-from ._common import get_app_context, read_only_error, safe_progress
+from ._common import (
+    get_app_context,
+    read_only_error,
+    safe_progress,
+    validate_positive_float,
+)
 
 _TOOL_MAP: dict[str, Any] = {
     "web": WebSearchTool,
@@ -239,6 +245,22 @@ def _submit_job(
     )
 
 
+async def _cleanup_unsubmitted_chat(
+    backend: Any,
+    *,
+    created_new: bool,
+    is_temporary: bool,
+    chat_id: str,
+    exc: Exception,
+) -> None:
+    if not created_new or is_temporary:
+        return
+    submitted = getattr(exc, "message_submitted", None)
+    if submitted is False or isinstance(exc, (BackendError, ValueError)):
+        with contextlib.suppress(Exception):
+            await backend.chats.delete(chat_id)
+
+
 async def siope_ask(
     prompt: str = "",
     action: Literal["send", "edit", "retry", "cancel", "status", "collect"] = "send",
@@ -266,6 +288,13 @@ async def siope_ask(
     """Prompt WebAI providers (foreground, parallel, or background), edit/retry/cancel, or collect jobs."""
     app_ctx = get_app_context(ctx)
     backend = app_ctx.backend
+
+    for arg_val, arg_name in (
+        (wait_seconds, "wait_seconds"),
+        (tool_timeout, "tool_timeout"),
+    ):
+        if (err_obj := validate_positive_float(arg_val, arg_name)) is not None:
+            return err_obj
 
     if action == "status":
         return app_ctx.jobs.status(job_id)
@@ -303,6 +332,12 @@ async def siope_ask(
         if app_ctx.read_only and not temporary:
             return read_only_error("siope_ask(persistent)")
 
+    if action == "send":
+        try:
+            _resolve_tool(tool)
+        except ValueError as exc:
+            return format_error(exc, provider=provider)
+
     targets: list[tuple[str | None, str | None]] = []
     if accounts:
         targets.extend((a, None) for a in accounts if a and a.strip())
@@ -320,9 +355,10 @@ async def siope_ask(
                 "Cannot combine chat_id with multi-target accounts/providers.",
             )
 
-        if background:
+        if background or wait_seconds is not None:
             jobs_out: list[dict[str, Any]] = []
             errors_out: list[dict[str, Any]] = []
+            created_records: list[JobRecord] = []
             resolved_targets = await asyncio.gather(
                 *(
                     _resolve_target_chat(
@@ -361,12 +397,49 @@ async def siope_ask(
                     include_source_snippets=include_source_snippets,
                     tool_timeout=tool_timeout,
                 )
+                created_records.append(rec)
                 jobs_out.append(app_ctx.jobs.summarize(rec))
+            if background:
+                return prune_empty(
+                    {
+                        "jobs": jobs_out,
+                        "errors": errors_out or None,
+                        "hint": "Call siope_ask(action='status') or siope_ask(action='collect', job_id=...) later.",
+                    }
+                )
+            collected_list = await asyncio.gather(
+                *(
+                    app_ctx.jobs.collect(rec.job_id, wait_seconds=wait_seconds)
+                    for rec in created_records
+                )
+            )
+            results_wait: list[dict[str, Any]] = []
+            pending_wait: list[dict[str, Any]] = []
+            for rec, item in zip(created_records, collected_list, strict=True):
+                st = item.get("status")
+                if st == "completed":
+                    item.pop("job_id", None)
+                    item.pop("status", None)
+                    results_wait.append(item)
+                elif st == "failed" and isinstance(item.get("error"), dict):
+                    err = dict(item["error"])
+                    err["target"] = rec.account_key
+                    errors_out.append(err)
+                else:
+                    item["timed_out"] = True
+                    pending_wait.append(item)
+            hint = (
+                "Some targets exceeded wait_seconds and continue in background. "
+                "Call siope_ask(action='collect', job_id=...) later."
+                if pending_wait
+                else None
+            )
             return prune_empty(
                 {
-                    "jobs": jobs_out,
+                    "results": results_wait,
+                    "pending_jobs": pending_wait or None,
                     "errors": errors_out or None,
-                    "hint": "Call siope_ask(action='status') or siope_ask(action='collect', job_id=...) later.",
+                    "hint": hint,
                 }
             )
 
@@ -415,6 +488,10 @@ async def siope_ask(
                 results.append(outcome)
         return prune_empty({"results": results, "errors": errors or None})
 
+    resolved_provider = provider
+    created_new = chat_id is None
+    created_chat_id: str | None = None
+    created_is_temp = temporary
     try:
         acc_info, target_chat_id, is_temp = await _resolve_target_chat(
             backend,
@@ -424,8 +501,11 @@ async def siope_ask(
             project_id=project_id,
             temporary=temporary,
         )
+        resolved_provider = acc_info.provider
+        created_chat_id = target_chat_id
+        created_is_temp = is_temp
 
-        if background or (wait_seconds is not None and wait_seconds > 0):
+        if background or wait_seconds is not None:
             rec = _submit_job(
                 app_ctx,
                 action=action,
@@ -484,4 +564,12 @@ async def siope_ask(
                 report=True,
             )
     except Exception as exc:
-        return format_error(exc, provider=provider)
+        if created_chat_id is not None:
+            await _cleanup_unsubmitted_chat(
+                backend,
+                created_new=created_new,
+                is_temporary=created_is_temp,
+                chat_id=created_chat_id,
+                exc=exc,
+            )
+        return format_error(exc, provider=resolved_provider)

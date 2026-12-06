@@ -350,6 +350,7 @@ class FakeChat:
         return self
 
     async def delete(self) -> None:
+        self.provider.chats.items.pop(self.id, None)
         return None
 
     async def move_to(self, project: Any) -> FakeChat:

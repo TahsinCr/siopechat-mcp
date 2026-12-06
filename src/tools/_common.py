@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -67,3 +68,23 @@ async def safe_progress(
         return
     with contextlib.suppress(Exception):
         await ctx.report_progress(progress, total, message)
+
+
+def validate_positive_float(value: float | None, name: str) -> dict[str, Any] | None:
+    """Return a validation error payload if an optional timeout/float is non-positive or invalid."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return error_payload("validation_error", f"{name} must be a finite positive number.")
+    if value <= 0:
+        return error_payload("validation_error", f"{name} must be greater than 0.")
+    return None
+
+
+def validate_positive_int(value: int | None, name: str) -> dict[str, Any] | None:
+    """Return a validation error payload if an optional int bound is not an int >= 1."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return error_payload("validation_error", f"{name} must be >= 1.")
+    return None

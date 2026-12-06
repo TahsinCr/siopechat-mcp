@@ -102,10 +102,17 @@ async def siope_chats(
         return read_only_error(f"chats.{action}")
 
     backend = app_ctx.backend
+    if offset < 0:
+        return error_payload("validation_error", "offset must be >= 0.")
+    if limit is not None and limit < 1:
+        return error_payload("validation_error", "limit must be >= 1.")
+
+    resolved_provider: str | None = None
     try:
         if action == "list":
             if account:
                 acc = await backend.accounts.resolve(account)
+                resolved_provider = acc.provider
                 page = await backend.chats.list(
                     acc.key,
                     project_id=project_id,
@@ -133,9 +140,18 @@ async def siope_chats(
                         sync=sync,
                     )
                     for a in targets
-                )
+                ),
+                return_exceptions=True,
             )
-            combined = [item for p in pages for item in p.items]
+            combined = []
+            errors: list[dict[str, Any]] = []
+            for acc_info, page_or_exc in zip(targets, pages, strict=True):
+                if isinstance(page_or_exc, Exception):
+                    err = format_error(page_or_exc, provider=acc_info.provider)["error"]
+                    err["account"] = acc_info.key
+                    errors.append(err)
+                else:
+                    combined.extend(page_or_exc.items)
             combined.sort(key=lambda c: (c.updated_at, c.id), reverse=True)
             total = len(combined)
             sliced = combined[offset : offset + limit] if limit is not None else combined[offset:]
@@ -145,6 +161,7 @@ async def siope_chats(
                     "chats": [serialize_chat_summary(c, fields=fields) for c in sliced],
                     "total": total,
                     "has_more": has_more,
+                    "errors": errors or None,
                 }
             )
 
@@ -249,4 +266,4 @@ async def siope_chats(
 
         return error_payload("validation_error", f"Unsupported action: {action}")
     except Exception as exc:
-        return format_error(exc)
+        return format_error(exc, provider=resolved_provider)

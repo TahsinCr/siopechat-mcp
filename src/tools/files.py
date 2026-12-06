@@ -13,7 +13,7 @@ from ..serializers import (
     serialize_download,
     serialize_user_attachment,
 )
-from ._common import get_app_context, read_only_error
+from ._common import get_app_context, read_only_error, validate_positive_int
 
 _READ_ONLY_ACTIONS = frozenset(
     {"list_artifacts", "list_downloads", "chat_attachments", "read_preview"}
@@ -57,12 +57,24 @@ async def siope_files(
     if app_ctx.read_only and action not in _READ_ONLY_ACTIONS:
         return read_only_error(f"files.{action}")
 
+    for arg_val, arg_name in (
+        (limit, "limit"),
+        (max_bytes, "max_bytes"),
+        (max_lines, "max_lines"),
+        (max_chars, "max_chars"),
+    ):
+        if (err_obj := validate_positive_int(arg_val, arg_name)) is not None:
+            return err_obj
+
     backend = app_ctx.backend
+    resolved_provider: str | None = None
     try:
         if action == "list_downloads":
             account_key: str | None = None
             if account:
-                account_key = (await backend.accounts.resolve(account)).key
+                acc = await backend.accounts.resolve(account)
+                account_key = acc.key
+                resolved_provider = acc.provider
             recs = await backend.downloads.list_downloads(
                 account_key=account_key,
                 chat_id=chat_id,
@@ -153,4 +165,4 @@ async def siope_files(
 
         return error_payload("validation_error", f"Unsupported action: {action}")
     except Exception as exc:
-        return format_error(exc)
+        return format_error(exc, provider=resolved_provider)
