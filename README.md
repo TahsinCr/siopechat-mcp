@@ -1,8 +1,14 @@
+**English** | [Türkçe][readme-tr] | [Русский][readme-ru]
+
 # SiopeChat MCP
 
-Standard, token-efficient **Model Context Protocol (MCP)** server for [SiopeChat](https://github.com/TahsinCr/siopechat), powered by `siopechat-backend>=1.3.0`.
+[Changelog][changelog] · [SiopeChat][siopechat] · [SiopeChat Backend][siopechat-backend]
+
+Standard, token-efficient **Model Context Protocol (MCP)** server for [SiopeChat][siopechat], powered by [SiopeChat Backend][siopechat-backend] (`>=1.3.0,<2`).
 
 Connect AI coding agents and desktop clients (Antigravity, Claude Code, Cursor, Codex, Gemini CLI) directly to your local WebAI accounts (ChatGPT, Claude, Gemini, Grok), conversation histories, projects, and Deep Research workflows while keeping client token usage low.
+
+> **Note:** Provider web protocols can change without notice. This project is independent and is not affiliated with OpenAI, Anthropic, Google, or xAI.
 
 ## Features
 
@@ -20,6 +26,8 @@ Connect AI coding agents and desktop clients (Antigravity, Claude Code, Cursor, 
 - **Read-Only Mode & Resources:** Run with `--read-only` to prevent persistent writes; read `siope://accounts` and `siope://projects/{account_key}` MCP resources.
 
 ## Installation
+
+Requires Python 3.10 or newer.
 
 ```bash
 pip install siopechat-mcp
@@ -47,3 +55,9 @@ uv tool install siopechat-mcp
 ```text
 siopechat-mcp [--transport stdio|streamable-http] [--host 127.0.0.1] [--port 8765] [--data-dir PATH] [--read-only] [--verbose]
 ```
+
+[readme-tr]: README-TR.md
+[readme-ru]: README-RU.md
+[changelog]: CHANGELOG.md
+[siopechat]: https://github.com/TahsinCr/siopechat
+[siopechat-backend]: https://github.com/TahsinCr/siopechat-backend
