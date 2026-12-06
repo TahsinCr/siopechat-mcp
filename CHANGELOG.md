@@ -19,6 +19,7 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Add `edit` and `retry` actions to `siope_ask`, parallel batch `chat_ids` reading and `has_older`/`has_newer` pagination flags to `siope_chats`, `preferences` (`default_model`/`default_effort`) to `siope_accounts`, background `prepare_enabled()` lifespan prewarming, `siope://chat/{chat_id}/tail` & `siope://downloads` resources, and clear 5-rule MCP server `instructions`.
 - Add `tests/test_jobs_and_concurrency.py` verifying 2-chat-per-account concurrency with no global limit, background job lifecycle (`status`/`collect`/`cancel`/`wait_seconds`), `edit`/`retry`, batch `siope_chats` reading, `preferences`, and new MCP resources.
 - Add GitHub Actions workflows (`.github/workflows/ci.yml`, `.github/workflows/codeql.yml`, `.github/workflows/release.yml`), `uv.lock`, `MANIFEST.in`, `LICENSE`, `COPYRIGHT`, and `[project.urls]` / `license-files` metadata in `pyproject.toml` along with README license links.
+- Add Homebrew formula (`siopechat-mcp.rb`) and inactive AUR/Winget packaging templates (`PKGBUILD`, `winget.yaml`).
 
 ### Changed
 

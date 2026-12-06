@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/microsoft/winget-cli/master/schemas/JSON/manifests/v1.9.0/manifest.singleton.1.9.0.json
+# Inactive template: pending Windows release (currently only Homebrew packaging is active).
+PackageIdentifier: TahsinCr.SiopeChatMCP
+PackageVersion: 0.1.0
+PackageLocale: en-US
+Publisher: TahsinCr
+PublisherUrl: https://github.com/TahsinCr
+PackageName: SiopeChat MCP
+PackageUrl: https://github.com/TahsinCr/siopechat-mcp
+License: GPL-3.0-only
+ShortDescription: Standard, token-efficient MCP server for SiopeChat web AI sessions, chats, projects, and Deep Research.
+Installers:
+  - Architecture: x64
+    InstallerType: portable
+    Scope: user
+    InstallerUrl: https://github.com/TahsinCr/siopechat-mcp/releases/download/v0.1.0/siopechat-mcp-0.1.0-win-x64.exe
+    InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
+    Commands:
+      - siopechat-mcp
+ManifestType: singleton
+ManifestVersion: 1.9.0
