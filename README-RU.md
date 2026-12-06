@@ -41,7 +41,9 @@ uv tool install siopechat-mcp
 ### Параметры CLI
 
 ```text
-siopechat-mcp [--transport stdio|streamable-http] [--host 127.0.0.1] [--port 8765] [--data-dir PATH] [--read-only] [--verbose]
+siopechat-mcp [--transport stdio|streamable-http] [--host 127.0.0.1] [--port 8765] [--data-dir PATH] [--workspace PATH] [--mode deny|read-only|ephemeral|read-write] [--read-only] [--verbose]
+siopechat-mcp init [--global] [--workspace PATH] [--data-dir PATH] [--mode deny|read-only|ephemeral|read-write] [--force]
+siopechat-mcp policy [--workspace PATH] [--data-dir PATH] [--mode deny|read-only|ephemeral|read-write] [--read-only]
 ```
 
 ## Возможности
@@ -57,7 +59,7 @@ siopechat-mcp [--transport stdio|streamable-http] [--host 127.0.0.1] [--port 876
   - `siope_research` — Запуск, проверка статуса, пауза, отмена или ожидание Deep Research с отправкой прогресса MCP.
   - `siope_files` — Список метаданных и ссылок на артефакты (без вывода содержимого целиком), скачивание артефактов/вложений и ограниченный предпросмотр текста/кода.
 - **Экономичный стандартный JSON:** Удаление пустых/null-полей, проекция `fields`, значения по умолчанию `include_thinking=False` / `include_source_snippets=False` и объекты артефактов только с метаданными.
-- **Режим только для чтения и ресурсы:** Запуск с `--read-only` для запрета постоянной записи; чтение MCP-ресурсов `siope://accounts` и `siope://projects/{account_key}`.
+- **Многоуровневая политика, режим только для чтения и ресурсы:** Глобальные (`~/.siopechat/config/mcp-{config,policy}.json`) и проектные (`.siopechat/{config,policy}.json`) правила для `accounts`, `projects`, `chats` (`deny` / `read-only` / `ephemeral` / `read-write`), строгий `--read-only` и MCP-ресурсы `siope://policy`, `siope://accounts`, `siope://projects/{account_key}`, `siope://chat/{chat_id}/tail`, `siope://downloads`.
 
 ## Разработка
 

@@ -41,7 +41,9 @@ uv tool install siopechat-mcp
 ### CLI Seçenekleri
 
 ```text
-siopechat-mcp [--transport stdio|streamable-http] [--host 127.0.0.1] [--port 8765] [--data-dir PATH] [--read-only] [--verbose]
+siopechat-mcp [--transport stdio|streamable-http] [--host 127.0.0.1] [--port 8765] [--data-dir PATH] [--workspace PATH] [--mode deny|read-only|ephemeral|read-write] [--read-only] [--verbose]
+siopechat-mcp init [--global] [--workspace PATH] [--data-dir PATH] [--mode deny|read-only|ephemeral|read-write] [--force]
+siopechat-mcp policy [--workspace PATH] [--data-dir PATH] [--mode deny|read-only|ephemeral|read-write] [--read-only]
 ```
 
 ## Özellikler
@@ -57,7 +59,7 @@ siopechat-mcp [--transport stdio|streamable-http] [--host 127.0.0.1] [--port 876
   - `siope_research` — MCP ilerleme bildirimleriyle Deep Research başlatma, durum sorgulama, duraklatma, iptal etme veya bekleme.
   - `siope_files` — Artifact metadata ve bağlantılarını listeleme (satır içi gövdeyi dökmeden), artifact/ek indirme ve sınırlı metin/kod önizleme.
 - **Token Verimli Standart JSON:** Boş/null alan budama, `fields` alan seçimi, varsayılan `include_thinking=False` / `include_source_snippets=False` ve yalnızca metadata dönen artifact nesneleri.
-- **Salt Okunur Mod ve Kaynaklar:** Kalıcı yazmaları engellemek için `--read-only` ile çalıştırma; `siope://accounts` ve `siope://projects/{account_key}` MCP kaynaklarını okuma.
+- **Katmanlı Politika, Salt Okunur Mod ve Kaynaklar:** Global (`~/.siopechat/config/mcp-{config,policy}.json`) ve çalışma alanı (`.siopechat/{config,policy}.json`) kurallarıyla `accounts`, `projects`, `chats` bazında `deny` / `read-only` / `ephemeral` / `read-write` yetkilendirmesi, katı `--read-only` koruması ve `siope://policy`, `siope://accounts`, `siope://projects/{account_key}`, `siope://chat/{chat_id}/tail`, `siope://downloads` MCP kaynakları.
 
 ## Geliştirme
 

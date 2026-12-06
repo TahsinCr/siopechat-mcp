@@ -41,7 +41,9 @@ uv tool install siopechat-mcp
 ### CLI Options
 
 ```text
-siopechat-mcp [--transport stdio|streamable-http] [--host 127.0.0.1] [--port 8765] [--data-dir PATH] [--read-only] [--verbose]
+siopechat-mcp [--transport stdio|streamable-http] [--host 127.0.0.1] [--port 8765] [--data-dir PATH] [--workspace PATH] [--mode deny|read-only|ephemeral|read-write] [--read-only] [--verbose]
+siopechat-mcp init [--global] [--workspace PATH] [--data-dir PATH] [--mode deny|read-only|ephemeral|read-write] [--force]
+siopechat-mcp policy [--workspace PATH] [--data-dir PATH] [--mode deny|read-only|ephemeral|read-write] [--read-only]
 ```
 
 ## Features
@@ -57,7 +59,7 @@ siopechat-mcp [--transport stdio|streamable-http] [--host 127.0.0.1] [--port 876
   - `siope_research` — Start, inspect status, pause, cancel, or await Deep Research with MCP progress updates.
   - `siope_files` — List artifact metadata and links (without dumping inline payloads), download artifacts/attachments, and read bounded text/code previews.
 - **Token-Efficient Standard JSON:** Empty/null field pruning, `fields` projection, `include_thinking=False` / `include_source_snippets=False` defaults, and metadata-only artifact objects.
-- **Read-Only Mode & Resources:** Run with `--read-only` to prevent persistent writes; read `siope://accounts` and `siope://projects/{account_key}` MCP resources.
+- **Layered Policy, Read-Only Mode & Resources:** Configure global (`~/.siopechat/config/mcp-{config,policy}.json`) and per-workspace (`.siopechat/{config,policy}.json`) rules with `deny` / `read-only` / `ephemeral` / `read-write` scoping (`accounts`, `projects`, `chats`), strict `--read-only` enforcement, and read-only `siope://policy`, `siope://accounts`, `siope://projects/{account_key}`, `siope://chat/{chat_id}/tail`, and `siope://downloads` MCP resources.
 
 ## Development
 
