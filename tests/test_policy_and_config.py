@@ -342,7 +342,10 @@ class PolicyAndConfigTests(unittest.IsolatedAsyncioTestCase):
                 home_ctx = SimpleNamespace(
                     request_context=SimpleNamespace(session=SimpleNamespace(list_roots=_home_roots))
                 )
-                with patch("pathlib.Path.home", return_value=fake_home):
+                with (
+                    patch("pathlib.Path.home", return_value=fake_home),
+                    patch("pathlib.Path.cwd", return_value=fake_home),
+                ):
                     rt_home = await pm.resolve_for_ctx(home_ctx)
                 self.assertIsNone(rt_home.policy.workspace)
 

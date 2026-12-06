@@ -1,7 +1,7 @@
 # Maintainer: TahsinCr <Tahsincr@outlook.com>
 # Inactive template: pending first PyPI release (currently only Homebrew packaging is active).
 pkgname=siopechat-mcp
-pkgver=0.1.0
+pkgver=1.0.0
 pkgrel=1
 pkgdesc="Standard, token-efficient MCP server for SiopeChat web AI sessions"
 arch=('any')

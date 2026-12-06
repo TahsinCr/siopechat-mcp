@@ -7,6 +7,8 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-06
+
 ### Added
 
 - Initialize `siopechat-mcp` package structure targeting `mcp>=2.0,<3` and `siopechat-backend>=1.3.0,<2` (`pyproject.toml`, `.gitignore`, `README.md`, `CHANGELOG.md`).

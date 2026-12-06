@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "siopechat-mcp"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Standard, high-performance MCP server for SiopeChat web AI sessions, chats, and projects"
 requires-python = ">=3.10"
 license = "GPL-3.0-only"
@@ -12,7 +12,7 @@ license-files = ["LICENSE", "COPYRIGHT"]
 authors = [{name = "TahsinCr"}]
 readme = "README.md"
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
@@ -49,6 +49,9 @@ packages = [
     "siopechat_mcp.runtime",
     "siopechat_mcp.tools",
 ]
+
+[tool.setuptools.dynamic]
+version = {attr = "siopechat_mcp.__version__"}
 
 [tool.ruff]
 target-version = "py310"
