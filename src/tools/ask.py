@@ -29,11 +29,15 @@ async def siope_ask(
     ] = "",
     action: Annotated[
         Literal["send", "edit", "retry", "cancel", "status", "collect"],
-        Field(description="'send', 'edit', 'retry', 'cancel', 'status', or 'collect' (background jobs)."),
+        Field(
+            description="'send', 'edit', 'retry', 'cancel', 'status', or 'collect' (background jobs)."
+        ),
     ] = "send",
     chat_id: Annotated[
         str | None,
-        Field(description="Existing chat ID to continue/edit/retry/cancel; omit to start a new chat."),
+        Field(
+            description="Existing chat ID to continue/edit/retry/cancel; omit to start a new chat."
+        ),
     ] = None,
     message_id: Annotated[
         str | None,
@@ -69,7 +73,9 @@ async def siope_ask(
     ] = None,
     effort: Annotated[
         str | None,
-        Field(description="Reasoning effort (e.g. 'standard','medium','extended'); omit for default."),
+        Field(
+            description="Reasoning effort (e.g. 'standard','medium','extended'); omit for default."
+        ),
     ] = None,
     tool: Annotated[
         Literal["none", "web", "research", "image"] | None,

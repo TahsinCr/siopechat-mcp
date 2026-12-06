@@ -16,7 +16,15 @@ from ..runtime.context import deny_if_capped, get_app_context, get_runtime_setti
 async def siope_accounts(
     action: Annotated[
         Literal[
-            "list", "models", "sync", "verify", "rename", "preferences", "enable", "disable", "delete"
+            "list",
+            "models",
+            "sync",
+            "verify",
+            "rename",
+            "preferences",
+            "enable",
+            "disable",
+            "delete",
         ],
         Field(
             description=(

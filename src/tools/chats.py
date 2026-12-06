@@ -267,11 +267,15 @@ async def siope_chats(
     ] = None,
     to_ordinal: Annotated[
         int | None,
-        Field(description="For action='read' range: 0-based inclusive end ordinal. Omit to read the full chat."),
+        Field(
+            description="For action='read' range: 0-based inclusive end ordinal. Omit to read the full chat."
+        ),
     ] = None,
     roles: Annotated[
         list[str] | None,
-        Field(description="For action='read': filter by roles (e.g. ['user','assistant']). Omit for all."),
+        Field(
+            description="For action='read': filter by roles (e.g. ['user','assistant']). Omit for all."
+        ),
     ] = None,
     max_chars_per_message: Annotated[
         int | None,
@@ -296,11 +300,15 @@ async def siope_chats(
     ] = False,
     include_source_snippets: Annotated[
         bool,
-        Field(description="For action='read': include citation snippet text (requires include_sources=True)."),
+        Field(
+            description="For action='read': include citation snippet text (requires include_sources=True)."
+        ),
     ] = False,
     sync: Annotated[
         bool,
-        Field(description="Refresh from remote provider before reading/listing (default uses local cache)."),
+        Field(
+            description="Refresh from remote provider before reading/listing (default uses local cache)."
+        ),
     ] = False,
     export_format: Annotated[
         Literal["markdown", "json"],
