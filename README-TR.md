@@ -2,6 +2,7 @@
 [![PyPI][pypi-shield]][pypi-url]
 [![Python 3.10+][python-shield]][python-url]
 [![GPL-3.0-only][license-shield]][license]
+[![Sponsor][sponsor-shield]][sponsor-url]
 
 [English][readme-en] | **Türkçe** | [Русский][readme-ru]
 
@@ -196,6 +197,8 @@ GPL-3.0-only lisansı altında lisanslanmıştır. Ayrıntılar için [LICENSE][
 [pypi-shield]: https://img.shields.io/pypi/v/siopechat-mcp?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white
 [python-shield]: https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?style=for-the-badge&logo=python&logoColor=white
 [license-shield]: https://img.shields.io/badge/license-GPL--3.0--only-blue.svg?style=for-the-badge
+[sponsor-shield]: https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white
+[sponsor-url]: https://github.com/sponsors/TahsinCr
 [ci-url]: https://github.com/TahsinCr/siopechat-mcp/actions/workflows/ci.yml
 [pypi-url]: https://pypi.org/project/siopechat-mcp/
 [python-url]: https://www.python.org/downloads/
