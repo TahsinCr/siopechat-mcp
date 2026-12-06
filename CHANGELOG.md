@@ -15,6 +15,10 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Add 8 standard MCP tools with explicit `ToolAnnotations`: `siope_auth`, `siope_accounts`, `siope_ask` (single & parallel multi-provider), `siope_chats`, `siope_projects`, `siope_search`, `siope_research`, and `siope_files`.
 - Add comprehensive `unittest` suite covering serializers, all 8 MCP tools, live `ClientSession` memory-stream wire round-trip with `SiopeBackend` lifespan, `ToolAnnotations`, `--read-only` enforcement, and `README.md` documentation.
 
+### Changed
+
+- Flatten `src/siopechat_mcp` into `src/` and map `siopechat_mcp` directly to `src` in `pyproject.toml`.
+
 ### Fixed
 
 - Map string `tool` selectors (`"web"`, `"research"`, `"image"`) in `siope_ask` to `webaiprovider` tool instances, align `serialize_research` with `ResearchRecord` fields, fix relative `errors` import in `tools._common`, and support static `siope://accounts` resource reads in `mcp>=2,<3`.

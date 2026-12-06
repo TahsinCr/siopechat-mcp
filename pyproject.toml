@@ -33,8 +33,12 @@ siopechat-mcp = "siopechat_mcp.cli:main"
 [dependency-groups]
 dev = ["ruff>=0.11,<1"]
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+package-dir = {"siopechat_mcp" = "src"}
+packages = [
+    "siopechat_mcp",
+    "siopechat_mcp.tools",
+]
 
 [tool.ruff]
 target-version = "py310"
@@ -42,3 +46,6 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["siopechat_mcp"]
