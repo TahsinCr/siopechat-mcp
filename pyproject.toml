@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Standard, high-performance MCP server for SiopeChat web AI sessions, chats, and projects"
 requires-python = ">=3.10"
 license = "GPL-3.0-only"
+license-files = ["LICENSE", "COPYRIGHT"]
 authors = [{name = "TahsinCr"}]
 readme = "README.md"
 classifiers = [
@@ -28,11 +29,16 @@ dependencies = [
     "webai-provider>=2.2.1,<3",
 ]
 
+[project.urls]
+Repository = "https://github.com/TahsinCr/siopechat-mcp"
+Changelog = "https://github.com/TahsinCr/siopechat-mcp/blob/main/CHANGELOG.md"
+Issues = "https://github.com/TahsinCr/siopechat-mcp/issues"
+
 [project.scripts]
 siopechat-mcp = "siopechat_mcp.cli:main"
 
 [dependency-groups]
-dev = ["ruff>=0.11,<1"]
+dev = ["build>=1,<2", "ruff>=0.11,<1", "twine>=6,<8"]
 
 [tool.setuptools]
 package-dir = {"siopechat_mcp" = "src"}

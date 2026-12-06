@@ -73,7 +73,7 @@ python -m unittest discover -s tests -p "test_*.py" -v
 - [SiopeChat Backend][siopechat-backend] — Чистое асинхронное управление аккаунтами, хранение в SQLite `WAL`, кэширование L1/L2 и оркестрация WebAI
 - [orjson][orjson-repo] — Быстрая сериализация JSON для компактных ответов инструментов
 
-Лицензия GPL-3.0-only. Подробности см. в тексте [Лицензии GPL-3.0][license].
+Лицензия GPL-3.0-only. Подробности см. в [LICENSE][license] и [COPYRIGHT][copyright].
 
 [ci-shield]: https://img.shields.io/github/actions/workflow/status/TahsinCr/siopechat-mcp/ci.yml?branch=main&event=push&label=CI&style=for-the-badge&logo=github&logoColor=white
 [pypi-shield]: https://img.shields.io/pypi/v/siopechat-mcp?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white
@@ -89,6 +89,7 @@ python -m unittest discover -s tests -p "test_*.py" -v
 [releases]: https://github.com/TahsinCr/siopechat-mcp/releases/latest
 [siopechat]: https://github.com/TahsinCr/siopechat
 [siopechat-backend]: https://github.com/TahsinCr/siopechat-backend
-[license]: https://www.gnu.org/licenses/gpl-3.0.html
+[license]: LICENSE
+[copyright]: COPYRIGHT
 [mcp-repo]: https://github.com/modelcontextprotocol/python-sdk
 [orjson-repo]: https://github.com/ijl/orjson

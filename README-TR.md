@@ -73,7 +73,7 @@ python -m unittest discover -s tests -p "test_*.py" -v
 - [SiopeChat Backend][siopechat-backend] — Saf asenkron hesap yönetimi, SQLite `WAL` kalıcılığı, L1/L2 önbellekleme ve WebAI orkestrasyonu
 - [orjson][orjson-repo] — Kompakt araç yanıtları için hızlı JSON serileştirme
 
-GPL-3.0-only ile lisanslanmıştır. Ayrıntılar için [GPL-3.0 Lisansı][license] sayfasına bakın.
+GPL-3.0-only ile lisanslanmıştır. Ayrıntılar için [LICENSE][license] ve [COPYRIGHT][copyright] dosyalarına bakın.
 
 [ci-shield]: https://img.shields.io/github/actions/workflow/status/TahsinCr/siopechat-mcp/ci.yml?branch=main&event=push&label=CI&style=for-the-badge&logo=github&logoColor=white
 [pypi-shield]: https://img.shields.io/pypi/v/siopechat-mcp?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white
@@ -89,6 +89,7 @@ GPL-3.0-only ile lisanslanmıştır. Ayrıntılar için [GPL-3.0 Lisansı][licen
 [releases]: https://github.com/TahsinCr/siopechat-mcp/releases/latest
 [siopechat]: https://github.com/TahsinCr/siopechat
 [siopechat-backend]: https://github.com/TahsinCr/siopechat-backend
-[license]: https://www.gnu.org/licenses/gpl-3.0.html
+[license]: LICENSE
+[copyright]: COPYRIGHT
 [mcp-repo]: https://github.com/modelcontextprotocol/python-sdk
 [orjson-repo]: https://github.com/ijl/orjson

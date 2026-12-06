@@ -1,0 +1,2 @@
+include LICENSE COPYRIGHT README.md README-TR.md README-RU.md CHANGELOG.md
+prune tests

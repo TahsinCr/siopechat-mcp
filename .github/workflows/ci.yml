@@ -1,0 +1,55 @@
+name: Checks
+on:
+  workflow_call:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ['3.10', '3.14']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          save-cache: true
+      - run: uv sync --locked --all-groups
+      - run: uv run --locked python -m ruff check src tests
+      - run: uv run --locked python -m ruff format --check src tests
+      - run: uv run --locked python -m unittest discover -s tests -p "test_*.py" -q
+      - run: uv run --locked python -m build --sdist --wheel
+      - run: uv run --locked python -m twine check --strict dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: diagnostics-${{ matrix.os }}-${{ matrix.python }}
+          path: dist/
+  latest-dependencies:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          cache-suffix: latest-dependencies
+      - run: uv lock --upgrade
+      - run: uv sync --locked --all-groups
+      - run: uv run --locked python -m ruff check src tests
+      - run: uv run --locked python -m unittest discover -s tests -p "test_*.py" -q
