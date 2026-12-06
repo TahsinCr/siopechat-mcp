@@ -91,7 +91,8 @@ def write_init_files(
     *,
     target_dir: Path,
     global_scope: bool = False,
-    mode: str = "read-write",
+    mode: str | None = None,
+    source_config_dir: Path | None = None,
     force: bool = False,
 ) -> dict[str, str]:
     """Create config and policy JSON files in ``target_dir``; return status per path."""
@@ -109,11 +110,21 @@ def write_init_files(
         "include_thinking": False,
     }
     pol_template: dict[str, Any] = {
-        "default": mode,
+        "default": mode or "read-write",
         "accounts": {},
         "projects": {},
         "chats": {},
     }
+
+    if not global_scope and source_config_dir is not None:
+        src_dir = source_config_dir.expanduser().resolve()
+        if global_cfg := read_json_dict(src_dir / GLOBAL_CONFIG_FILENAME):
+            global_cfg.pop("data_dir", None)
+            cfg_template = global_cfg
+        if global_pol := read_json_dict(src_dir / GLOBAL_POLICY_FILENAME):
+            if mode is not None:
+                global_pol["default"] = mode
+            pol_template = global_pol
 
     results: dict[str, str] = {}
     for path, payload in ((cfg_path, cfg_template), (pol_path, pol_template)):

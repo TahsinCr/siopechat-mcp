@@ -291,6 +291,54 @@ class PolicyAndConfigTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(rc_c, 0)
             self.assertEqual(json.loads(buf_cap.getvalue())["policy"]["default"], "deny")
 
+            # Local `init` inherits global mcp-config/mcp-policy (stripping data_dir) unless --mode overrides
+            _write_json(
+                data_root / "config" / GLOBAL_CONFIG_FILENAME,
+                {"default_account": "chatgpt:work", "data_dir": "/custom/db"},
+            )
+            _write_json(
+                data_root / "config" / GLOBAL_POLICY_FILENAME,
+                {"default": "ephemeral", "accounts": {"claude:pers": "deny"}},
+            )
+            repo2 = Path(tmp) / "repo_inherited"
+            repo2.mkdir()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    cli_main(["init", "--workspace", str(repo2), "--data-dir", str(data_root)]), 0
+                )
+            copied_cfg = json.loads(
+                (repo2 / PROJECT_DIR_NAME / LOCAL_CONFIG_FILENAME).read_text(encoding="utf-8")
+            )
+            copied_pol = json.loads(
+                (repo2 / PROJECT_DIR_NAME / LOCAL_POLICY_FILENAME).read_text(encoding="utf-8")
+            )
+            self.assertEqual(copied_cfg, {"default_account": "chatgpt:work"})
+            self.assertEqual(
+                copied_pol, {"default": "ephemeral", "accounts": {"claude:pers": "deny"}}
+            )
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    cli_main(
+                        [
+                            "init",
+                            "--workspace",
+                            str(repo2),
+                            "--data-dir",
+                            str(data_root),
+                            "--mode",
+                            "read-only",
+                            "--force",
+                        ]
+                    ),
+                    0,
+                )
+            overridden_pol = json.loads(
+                (repo2 / PROJECT_DIR_NAME / LOCAL_POLICY_FILENAME).read_text(encoding="utf-8")
+            )
+            self.assertEqual(overridden_pol["default"], "read-only")
+            self.assertEqual(overridden_pol["accounts"], {"claude:pers": "deny"})
+
     async def test_corrupt_policy_fails_closed_home_root_skip_sync_deny_and_default_account(
         self,
     ) -> None:

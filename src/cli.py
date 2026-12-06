@@ -104,8 +104,8 @@ def _build_init_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--mode",
         choices=_MODE_CHOICES,
-        default="read-write",
-        help="Initial default mode for policy.json (default: read-write)",
+        default=None,
+        help="Initial default mode for policy.json (defaults to global policy or read-write)",
     )
     parser.add_argument(
         "--force", action="store_true", help="Overwrite existing config/policy files"
@@ -131,8 +131,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     arg_list = list(sys.argv[1:] if argv is None else argv)
     if arg_list[:1] == ["init"]:
         init_args = _build_init_parser().parse_args(arg_list[1:])
+        global_cfg_dir = AppPaths.resolve(init_args.data_dir).config_dir
         if init_args.global_scope:
-            target_dir = AppPaths.resolve(init_args.data_dir).config_dir
+            target_dir = global_cfg_dir
         else:
             ws = (
                 Path(init_args.workspace).expanduser().resolve()
@@ -144,6 +145,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             target_dir=target_dir,
             global_scope=init_args.global_scope,
             mode=init_args.mode,
+            source_config_dir=None if init_args.global_scope else global_cfg_dir,
             force=init_args.force,
         )
         print(
