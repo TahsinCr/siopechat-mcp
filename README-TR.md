@@ -105,9 +105,11 @@ siopechat-mcp policy [--workspace PATH] [--data-dir PATH]
 | Mod | Listeleme / Okuma / Arama | `siope_ask(temporary=True)` | Kalıcı Sohbet / Düzenleme / Auth / İndirme |
 | --- | --- | --- | --- |
 | `deny` | Engelli (`policy_denied`) | Engelli | Engelli |
-| `read-only` | İzinli (filtrelenmiş) | Engelli | Engelli (`--read-only` bu modu katı uygular) |
-| `ephemeral` | İzinli (filtrelenmiş) | İzinli | Engelli |
+| `read-only` | İzinli | Engelli | Engelli (`--read-only` bu modu katı uygular) |
+| `ephemeral` | İzinli | İzinli | Engelli |
 | `read-write` | İzinli | İzinli | İzinli |
+
+*(Not: Filtreleme erişim modlarından bağımsızdır—`default` ister `read-write`, ister `ephemeral` veya `read-only` olsun, `"deny"` verilen hesap, proje veya sohbetler listeleme, arama ve kaynak çıktılarından her zaman gizlenir.)*
 
 ### Güvenlik İlkeleri
 

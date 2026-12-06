@@ -105,9 +105,11 @@ siopechat-mcp policy [--workspace PATH] [--data-dir PATH]
 | Mode | List / Read / Search | `siope_ask(temporary=True)` | Persistent Chat / Edit / Auth / Downloads |
 | --- | --- | --- | --- |
 | `deny` | Blocked (`policy_denied`) | Blocked | Blocked |
-| `read-only` | Allowed (filtered) | Blocked | Blocked (`--read-only` enforces this strictly) |
-| `ephemeral` | Allowed (filtered) | Allowed | Blocked |
+| `read-only` | Allowed | Blocked | Blocked (`--read-only` enforces this strictly) |
+| `ephemeral` | Allowed | Allowed | Blocked |
 | `read-write` | Allowed | Allowed | Allowed |
+
+*(Note: Visibility filtering is orthogonal to modes—any account, project, or chat set to `"deny"` is always hidden from list/search/resource outputs even when `default` is `read-write`, `ephemeral`, or `read-only`.)*
 
 ### Security Invariants
 
