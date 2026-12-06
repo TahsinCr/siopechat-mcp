@@ -54,7 +54,15 @@ class McpProtocolTests(unittest.IsolatedAsyncioTestCase):
 
                 # Resources list & read
                 resources = await server.list_resources()
-                self.assertTrue(any(str(r.uri) == "siope://accounts" for r in resources))
+                uris = {str(r.uri) for r in resources}
+                self.assertIn("siope://accounts", uris)
+                self.assertIn("siope://policy", uris)
+
+                policy_contents = list(await server.read_resource("siope://policy"))
+                policy_json = json.loads(policy_contents[0].content)
+                self.assertEqual(policy_json["policy"]["default"], "read-only")
+                self.assertEqual(policy_json["policy"]["cli_cap"], "read-only")
+
                 acc_contents = list(await server.read_resource("siope://accounts"))
                 acc_json = json.loads(acc_contents[0].content)
                 self.assertEqual(acc_json["accounts"][0]["key"], "chatgpt:main")
@@ -64,7 +72,7 @@ class McpProtocolTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(proj_json["projects"][0]["name"], "Proj A")
                 self.assertNotIn("instructions", proj_json["projects"][0])
 
-                # Read-only mode blocks mutations cleanly
+                # Strict read-only mode blocks mutations AND all siope_ask calls (including temporary)
                 auth_blocked = _tool_data(await server.call_tool("siope_auth", {}))
                 self.assertEqual(auth_blocked["error"]["code"], "read_only_mode")
 
@@ -73,18 +81,17 @@ class McpProtocolTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(persist_ask_blocked["error"]["code"], "read_only_mode")
 
+                temp_ask_blocked = _tool_data(
+                    await server.call_tool("siope_ask", {"prompt": "hi", "temporary": True})
+                )
+                self.assertEqual(temp_ask_blocked["error"]["code"], "read_only_mode")
+
                 delete_blocked = _tool_data(
                     await server.call_tool(
                         "siope_accounts", {"action": "delete", "account": "main"}
                     )
                 )
                 self.assertEqual(delete_blocked["error"]["code"], "read_only_mode")
-
-                # Temporary ask IS allowed in read-only mode
-                temp_ask = _tool_data(
-                    await server.call_tool("siope_ask", {"prompt": "hi", "temporary": True})
-                )
-                self.assertIn("[chatgpt] Echo(hi)", temp_ask["text"])
 
     def test_cli_parser_defaults(self) -> None:
         args = build_parser().parse_args([])

@@ -13,8 +13,8 @@ from siopechat_backend import (
 )
 from webaiprovider.errors import ProfileDecryptionError, ProfilePermissionError
 
-from siopechat_mcp.errors import format_error
-from siopechat_mcp.serializers import (
+from siopechat_mcp.formatting.errors import format_error
+from siopechat_mcp.formatting.serializers import (
     project_fields,
     prune_empty,
     serialize_artifact,

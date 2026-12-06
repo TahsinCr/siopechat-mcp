@@ -44,6 +44,9 @@ dev = ["build>=1,<2", "ruff>=0.11,<1", "twine>=6,<8"]
 package-dir = {"siopechat_mcp" = "src"}
 packages = [
     "siopechat_mcp",
+    "siopechat_mcp.config",
+    "siopechat_mcp.formatting",
+    "siopechat_mcp.runtime",
     "siopechat_mcp.tools",
 ]
 

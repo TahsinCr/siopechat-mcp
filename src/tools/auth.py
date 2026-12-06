@@ -7,9 +7,9 @@ from typing import Any, Literal
 
 from mcp.server.mcpserver import Context
 
-from ..errors import error_payload, format_error
-from ..serializers import prune_empty, serialize_account
-from ._common import get_app_context, read_only_error, validate_positive_float
+from ..formatting.errors import error_payload, format_error
+from ..formatting.serializers import prune_empty, serialize_account
+from ..runtime.context import get_app_context, get_runtime_settings, validate_positive_float
 
 
 async def siope_auth(
@@ -24,8 +24,9 @@ async def siope_auth(
 ) -> dict[str, Any]:
     """Authenticate web AI accounts from browser cookies, interactive login, or JSON file."""
     app_ctx = get_app_context(ctx)
-    if app_ctx.read_only:
-        return read_only_error("siope_auth")
+    rt = await get_runtime_settings(app_ctx, ctx)
+    if (err := rt.policy.check("siope_auth", "read-write")) is not None:
+        return err
     if (err_obj := validate_positive_float(timeout, "timeout")) is not None:
         return err_obj
 

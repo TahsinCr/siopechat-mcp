@@ -7,11 +7,9 @@ from typing import Any, Literal
 
 from mcp.server.mcpserver import Context
 
-from ..errors import error_payload, format_error
-from ..serializers import prune_empty, serialize_account, serialize_model
-from ._common import get_app_context, read_only_error
-
-_READ_ONLY_ACTIONS = frozenset({"list", "models"})
+from ..formatting.errors import error_payload, format_error
+from ..formatting.serializers import prune_empty, serialize_account, serialize_model
+from ..runtime.context import deny_if_capped, get_app_context, get_runtime_settings
 
 
 async def siope_accounts(
@@ -28,8 +26,9 @@ async def siope_accounts(
 ) -> dict[str, Any]:
     """Manage accounts, fetch models, set default preferences, verify sessions, and sync metadata."""
     app_ctx = get_app_context(ctx)
-    if app_ctx.read_only and action not in _READ_ONLY_ACTIONS:
-        return read_only_error(f"accounts.{action}")
+    rt = await get_runtime_settings(app_ctx, ctx)
+    if (err := deny_if_capped(rt.policy, f"accounts.{action}")) is not None:
+        return err
 
     backend = app_ctx.backend
     resolved_provider: str | None = None
@@ -38,19 +37,37 @@ async def siope_accounts(
             if account:
                 acc = await backend.accounts.resolve(account)
                 resolved_provider = acc.provider
+                if (
+                    err := rt.policy.check("accounts.list", "read-only", account=acc.key)
+                ) is not None:
+                    return err
                 return {"accounts": [serialize_account(acc, fields=fields)]}
-            accounts = await backend.accounts.list()
+            accounts = [
+                a
+                for a in await backend.accounts.list()
+                if rt.policy.allows("read-only", account=a.key)
+            ]
             return {"accounts": [serialize_account(a, fields=fields) for a in accounts]}
 
         if action == "models":
             if account:
-                targets = (await backend.accounts.resolve(account),)
+                acc = await backend.accounts.resolve(account)
+                resolved_provider = acc.provider
+                if (
+                    err := rt.policy.check("accounts.models", "read-only", account=acc.key)
+                ) is not None:
+                    return err
+                targets = (acc,)
             else:
-                targets = tuple(a for a in await backend.accounts.list() if a.enabled)
+                targets = tuple(
+                    a
+                    for a in await backend.accounts.list()
+                    if a.enabled and rt.policy.allows("read-only", account=a.key)
+                )
             if not targets:
                 return {
                     "models_by_account": {},
-                    "hint": "Connect an account with siope_auth first.",
+                    "hint": "Connect an account with siope_auth first (or check siope://policy).",
                 }
 
             async def _fetch(key: str) -> Any:
@@ -73,13 +90,33 @@ async def siope_accounts(
         if action == "sync":
             if account:
                 acc = await backend.accounts.resolve(account)
+                resolved_provider = acc.provider
+                if (
+                    err := rt.policy.check("accounts.sync", "read-write", account=acc.key)
+                ) is not None:
+                    return err
                 res = await backend.sync_account(acc.key)
                 return {"synced": {acc.key: res}}
-            all_res = await backend.sync_all()
-            return {"synced": all_res}
+            enabled = [a for a in await backend.accounts.list() if a.enabled]
+            allowed = [a for a in enabled if rt.policy.allows("read-write", account=a.key)]
+            if not allowed:
+                if enabled:
+                    return rt.policy.check(
+                        "accounts.sync", "read-write", account=enabled[0].key
+                    ) or {"synced": {}}
+                return {"synced": {}}
+            if len(allowed) == len(enabled) and rt.policy.cli_cap == "read-write":
+                all_res = await backend.sync_all()
+                return {"synced": all_res}
+            synced_pairs = await asyncio.gather(*(backend.sync_account(a.key) for a in allowed))
+            return {"synced": {a.key: res for a, res in zip(allowed, synced_pairs, strict=True)}}
 
-        acc = await backend.accounts.resolve(account)
+        acc = await backend.accounts.resolve(account or rt.config.default_account)
         resolved_provider = acc.provider
+        if (
+            err := rt.policy.check(f"accounts.{action}", "read-write", account=acc.key)
+        ) is not None:
+            return err
         if action == "verify":
             res = await backend.accounts.verify(acc.key)
             return prune_empty(

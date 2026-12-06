@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from flowcoord import AsyncKeyedConcurrencyLimiter
 
-from .errors import error_payload, format_error
-from .serializers import prune_empty
+from ..formatting.errors import error_payload, format_error
+from ..formatting.serializers import prune_empty
 
 if TYPE_CHECKING:
     from siopechat_backend import SiopeBackend
@@ -57,6 +57,9 @@ class AskJobManager:
 
     def get(self, job_id: str) -> JobRecord | None:
         return self._jobs.get(job_id)
+
+    def list_records(self) -> tuple[JobRecord, ...]:
+        return tuple(self._jobs.values())
 
     def _identity(self, rec: JobRecord) -> dict[str, Any]:
         return {
@@ -175,7 +178,8 @@ class AskJobManager:
             rec.task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await rec.task
-            rec.status = "cancelled"
+            if rec.status in ("queued", "running"):
+                rec.status = "cancelled"
         return self.summarize(rec)
 
     async def aclose(self) -> None:

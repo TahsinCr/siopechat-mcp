@@ -78,9 +78,7 @@ def error_payload(
     if hint:
         err["hint"] = hint
     if extra:
-        for k, v in extra.items():
-            if v is not None:
-                err[k] = v
+        err.update({k: v for k, v in extra.items() if v is not None})
     return {"error": err}
 
 

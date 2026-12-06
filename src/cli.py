@@ -1,14 +1,21 @@
-"""CLI entry point for siopechat-mcp (stdio and streamable-http transports)."""
+"""CLI entry point for siopechat-mcp (stdio/streamable-http server, init, and policy commands)."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
+from siopechat_backend import AppPaths
+
+from .config import PROJECT_DIR_NAME, PolicyManager, resolve_cli_cap, write_init_files
 from .server import create_server
+
+_MODE_CHOICES = ("deny", "read-only", "ephemeral", "read-write")
 
 
 def _configure_logging(verbose: bool = False) -> None:
@@ -24,6 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="siopechat-mcp",
         description="Standard MCP server exposing SiopeChat accounts, chats, projects, and search.",
+        epilog="Subcommands: `siopechat-mcp init [--global]` | `siopechat-mcp policy`",
     )
     parser.add_argument(
         "--transport",
@@ -45,12 +53,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--data-dir",
         default=None,
-        help="Optional custom SiopeChat data directory (defaults to AppPaths.resolve())",
+        help="Optional custom SiopeChat root directory (defaults to ~/.siopechat)",
+    )
+    parser.add_argument(
+        "--workspace",
+        default=None,
+        help="Explicit project workspace root containing `.siopechat/{config,policy}.json`",
     )
     parser.add_argument(
         "--read-only",
         action="store_true",
-        help="Disable persistent mutations, deletions, and account changes",
+        help="Enforce strict read-only cap (disables prompting, auth, downloads, and mutations)",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=_MODE_CHOICES,
+        default=None,
+        help="Global access cap (`deny`, `read-only`, `ephemeral`, or `read-write`)",
     )
     parser.add_argument(
         "--verbose",
@@ -60,11 +79,100 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _build_init_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="siopechat-mcp init",
+        description="Create `.siopechat/config.json` and `.siopechat/policy.json` (or global `~/.siopechat/config/` equivalents).",
+    )
+    parser.add_argument(
+        "--global",
+        dest="global_scope",
+        action="store_true",
+        help="Initialize global `mcp-config.json` and `mcp-policy.json` instead of workspace `.siopechat/`",
+    )
+    parser.add_argument(
+        "--workspace", default=None, help="Target workspace directory (default: cwd)"
+    )
+    parser.add_argument("--data-dir", default=None, help="Optional custom SiopeChat root directory")
+    parser.add_argument(
+        "--mode",
+        choices=_MODE_CHOICES,
+        default="read-write",
+        help="Initial default mode for policy.json (default: read-write)",
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="Overwrite existing config/policy files"
+    )
+    return parser
+
+
+def _build_policy_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="siopechat-mcp policy",
+        description="Show effective merged MCP policy and config for the active workspace.",
+    )
+    parser.add_argument("--workspace", default=None, help="Target workspace directory")
+    parser.add_argument("--data-dir", default=None, help="Optional custom SiopeChat root directory")
+    parser.add_argument("--read-only", action="store_true", help="Preview with `--read-only` cap")
+    parser.add_argument(
+        "--mode", choices=_MODE_CHOICES, default=None, help="Preview with `--mode` cap"
+    )
+    return parser
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    arg_list = list(sys.argv[1:] if argv is None else argv)
+    if arg_list[:1] == ["init"]:
+        init_args = _build_init_parser().parse_args(arg_list[1:])
+        if init_args.global_scope:
+            target_dir = AppPaths.resolve(init_args.data_dir).config_dir
+        else:
+            ws = (
+                Path(init_args.workspace).expanduser().resolve()
+                if init_args.workspace
+                else Path.cwd().resolve()
+            )
+            target_dir = ws / PROJECT_DIR_NAME
+        res = write_init_files(
+            target_dir=target_dir,
+            global_scope=init_args.global_scope,
+            mode=init_args.mode,
+            force=init_args.force,
+        )
+        print(
+            json.dumps(
+                {"scope": "global" if init_args.global_scope else "workspace", "files": res},
+                indent=2,
+            )
+        )
+        return 0
+
+    if arg_list[:1] == ["policy"]:
+        pol_args = _build_policy_parser().parse_args(arg_list[1:])
+        cli_cap = resolve_cli_cap(read_only=pol_args.read_only, mode=pol_args.mode)
+        ws = Path(pol_args.workspace).expanduser().resolve() if pol_args.workspace else None
+        pm = PolicyManager(
+            config_dir=AppPaths.resolve(pol_args.data_dir).config_dir,
+            cli_cap=cli_cap,
+            fixed_workspace=ws,
+        )
+        rt = pm.get(ws)
+        print(
+            json.dumps(
+                {"policy": rt.policy.to_summary(), "config": rt.config.to_summary()}, indent=2
+            )
+        )
+        return 0
+
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(arg_list)
     _configure_logging(verbose=args.verbose)
-    server = create_server(data_dir=args.data_dir, read_only=args.read_only)
+    server = create_server(
+        data_dir=args.data_dir,
+        read_only=args.read_only,
+        mode=args.mode,
+        workspace=args.workspace,
+    )
     if args.transport == "streamable-http":
         asyncio.run(server.run_streamable_http_async(host=args.host, port=args.port))
     else:

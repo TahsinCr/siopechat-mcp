@@ -7,30 +7,45 @@ from typing import Any, Literal
 
 from mcp.server.mcpserver import Context
 
-from ..errors import error_payload, format_error
-from ..serializers import prune_empty, serialize_project, serialize_project_attachment
-from ._common import get_app_context, read_only_error
-
-_READ_ONLY_ACTIONS = frozenset({"list", "get", "attachments"})
+from ..config import EffectivePolicy
+from ..formatting.errors import error_payload, format_error
+from ..formatting.serializers import prune_empty, serialize_project, serialize_project_attachment
+from ..runtime.context import (
+    check_project_access,
+    deny_if_capped,
+    get_app_context,
+    get_runtime_settings,
+)
 
 
 async def _list_projects(
     backend: Any,
     *,
+    policy: EffectivePolicy,
     account: str | None,
     sync: bool,
     fields: list[str] | None,
 ) -> dict[str, Any]:
     if account:
         acc = await backend.accounts.resolve(account)
-        projects = await backend.projects.list(acc.key, sync=sync)
+        if (err := policy.check("projects.list", "read-only", account=acc.key)) is not None:
+            return err
+        projects = [
+            p
+            for p in await backend.projects.list(acc.key, sync=sync)
+            if policy.allows("read-only", account=p.account_key, project_id=p.id)
+        ]
         return {
             "projects": [
                 serialize_project(p, include_instructions=False, fields=fields) for p in projects
             ]
         }
 
-    targets = tuple(a for a in await backend.accounts.list() if a.enabled)
+    targets = tuple(
+        a
+        for a in await backend.accounts.list()
+        if a.enabled and policy.allows("read-only", account=a.key)
+    )
     if not targets:
         return {"projects": []}
     lists = await asyncio.gather(
@@ -45,7 +60,11 @@ async def _list_projects(
             err["account"] = acc_info.key
             errors.append(err)
         else:
-            combined.extend(group)
+            combined.extend(
+                p
+                for p in group
+                if policy.allows("read-only", account=p.account_key, project_id=p.id)
+            )
     combined.sort(key=lambda p: (p.updated_at, p.name.lower()), reverse=True)
     return prune_empty(
         {
@@ -81,16 +100,23 @@ async def siope_projects(
 ) -> dict[str, Any]:
     """List or inspect provider projects, instructions, and project file attachments."""
     app_ctx = get_app_context(ctx)
-    if app_ctx.read_only and action not in _READ_ONLY_ACTIONS:
-        return read_only_error(f"projects.{action}")
+    rt = await get_runtime_settings(app_ctx, ctx)
+    if (err := deny_if_capped(rt.policy, f"projects.{action}")) is not None:
+        return err
 
     backend = app_ctx.backend
     try:
         if action == "list":
-            return await _list_projects(backend, account=account, sync=sync, fields=fields)
+            return await _list_projects(
+                backend, policy=rt.policy, account=account, sync=sync, fields=fields
+            )
 
         if action == "create":
-            acc = await backend.accounts.resolve(account)
+            acc = await backend.accounts.resolve(account or rt.config.default_account)
+            if (
+                err := rt.policy.check("projects.create", "read-write", account=acc.key)
+            ) is not None:
+                return err
             if not name or not name.strip():
                 return error_payload("validation_error", "name is required for create.")
             created = await backend.projects.create(acc.key, name, instructions=instructions or "")
@@ -100,6 +126,13 @@ async def siope_projects(
             return error_payload(
                 "validation_error", f"project_id is required for action='{action}'."
             )
+
+        req_mode = "read-only" if action in ("get", "attachments") else "read-write"
+        err, _ = await check_project_access(
+            backend, rt.policy, f"projects.{action}", req_mode, project_id
+        )
+        if err is not None:
+            return err
 
         if action == "get":
             proj, atts = await asyncio.gather(

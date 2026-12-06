@@ -6,18 +6,21 @@ from typing import Any, Literal
 
 from mcp.server.mcpserver import Context
 
-from ..errors import error_payload, format_error
-from ..serializers import (
+from ..formatting.errors import error_payload, format_error
+from ..formatting.serializers import (
     prune_empty,
     serialize_artifact,
     serialize_download,
     serialize_user_attachment,
     truncate_text,
 )
-from ._common import get_app_context, read_only_error, validate_positive_int
-
-_READ_ONLY_ACTIONS = frozenset(
-    {"list_artifacts", "list_downloads", "chat_attachments", "read_preview"}
+from ..runtime.context import (
+    check_chat_access,
+    deny_if_capped,
+    filter_downloads,
+    get_app_context,
+    get_runtime_settings,
+    validate_positive_int,
 )
 
 
@@ -62,8 +65,9 @@ async def siope_files(
 ) -> dict[str, Any]:
     """List artifact links/metadata, download files, or read bounded text/code previews."""
     app_ctx = get_app_context(ctx)
-    if app_ctx.read_only and action not in _READ_ONLY_ACTIONS:
-        return read_only_error(f"files.{action}")
+    rt = await get_runtime_settings(app_ctx, ctx)
+    if (err := deny_if_capped(rt.policy, f"files.{action}")) is not None:
+        return err
 
     for arg_val, arg_name in (
         (limit, "limit"),
@@ -83,14 +87,33 @@ async def siope_files(
                 acc = await backend.accounts.resolve(account)
                 account_key = acc.key
                 resolved_provider = acc.provider
+                if (
+                    err := rt.policy.check("files.list_downloads", "read-only", account=account_key)
+                ) is not None:
+                    return err
+            if chat_id:
+                err, _, _ = await check_chat_access(
+                    backend, rt.policy, "files.list_downloads", "read-only", chat_id
+                )
+                if err is not None:
+                    return err
             recs = await backend.downloads.list_downloads(
                 account_key=account_key,
                 chat_id=chat_id,
                 limit=limit if limit is not None else 100,
             )
-            return {"downloads": [serialize_download(r) for r in recs]}
+            visible = await filter_downloads(backend, rt.policy, recs)
+            return {"downloads": [serialize_download(r) for r in visible]}
 
         if action == "read_preview":
+            if chat_id:
+                err, _, _ = await check_chat_access(
+                    backend, rt.policy, "files.read_preview", "read-only", chat_id
+                )
+                if err is not None:
+                    return err
+            elif (err := rt.policy.check("files.read_preview", "read-only")) is not None:
+                return err
             target: Any = path
             if target is None:
                 if not chat_id or not artifact_id:
@@ -127,6 +150,13 @@ async def siope_files(
 
         if not chat_id:
             return error_payload("validation_error", f"chat_id is required for action='{action}'.")
+
+        req_mode = "read-only" if action in ("list_artifacts", "chat_attachments") else "read-write"
+        err, _, _ = await check_chat_access(
+            backend, rt.policy, f"files.{action}", req_mode, chat_id
+        )
+        if err is not None:
+            return err
 
         if action == "list_artifacts":
             msgs, _ = await backend.chats.get_messages(chat_id)
