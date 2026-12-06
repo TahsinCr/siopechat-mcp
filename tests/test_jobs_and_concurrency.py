@@ -1,0 +1,268 @@
+"""Tests for per-account 2-chat concurrency, background jobs, edit/retry/cancel, and resources."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import tempfile
+import unittest
+from typing import Any
+
+from _fakes import FakeProviderRegistry
+from siopechat_backend import MessageRecord, SiopeBackend
+from webaiprovider import WebAIProviderType
+
+from siopechat_mcp.server import create_server
+
+
+def _tool_data(result: Any) -> dict[str, Any]:
+    if result.structured_content is not None:
+        return dict(result.structured_content)
+    return json.loads(result.content[0].text)
+
+
+class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_per_account_limit_two_and_no_global_limit(self) -> None:
+        registry = FakeProviderRegistry(stream_delay=0.012)
+        with tempfile.TemporaryDirectory() as tmp:
+            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
+                await backend.accounts.add_from_cookies(
+                    WebAIProviderType.CHATGPT, {"session": "tok1"}, label="acc1"
+                )
+                await backend.accounts.add_from_cookies(
+                    WebAIProviderType.CLAUDE, {"sessionKey": "tok2"}, label="acc2"
+                )
+                server = create_server(backend=backend)
+
+                # 3 simultaneous jobs on acc1 must peak at 2 active streams on acc1
+                jobs = []
+                for idx in range(3):
+                    res = _tool_data(
+                        await server.call_tool(
+                            "siope_ask",
+                            {
+                                "prompt": f"same-acc-{idx}",
+                                "account": "acc1",
+                                "background": True,
+                            },
+                        )
+                    )
+                    self.assertIn("job_id", res)
+                    jobs.append(res["job_id"])
+
+                collected = await asyncio.gather(
+                    *(
+                        server.call_tool(
+                            "siope_ask",
+                            {"action": "collect", "job_id": jid, "wait_seconds": 5.0},
+                        )
+                        for jid in jobs
+                    )
+                )
+                for item in collected:
+                    data = _tool_data(item)
+                    self.assertEqual(data["status"], "completed")
+                    self.assertIn("Echo(same-acc-", data["text"])
+
+                prov1 = next(
+                    p for p in registry.created.values() if str(p.provider_type) == "chatgpt"
+                )
+                self.assertEqual(prov1.peak_streams, 2)
+
+                # 2 active on acc1 + 2 active on acc2 = 4 global active simultaneously (no global cap)
+                registry.global_peak_streams = 0
+                prov1.peak_streams = 0
+                prov2 = next(
+                    p for p in registry.created.values() if str(p.provider_type) == "claude"
+                )
+                prov2.peak_streams = 0
+
+                cross_jobs = []
+                for target_acc in ("acc1", "acc1", "acc2", "acc2"):
+                    res = _tool_data(
+                        await server.call_tool(
+                            "siope_ask",
+                            {
+                                "prompt": f"cross-{target_acc}",
+                                "account": target_acc,
+                                "background": True,
+                            },
+                        )
+                    )
+                    cross_jobs.append(res["job_id"])
+
+                cross_done = await asyncio.gather(
+                    *(
+                        server.call_tool(
+                            "siope_ask",
+                            {"action": "collect", "job_id": jid, "wait_seconds": 5.0},
+                        )
+                        for jid in cross_jobs
+                    )
+                )
+                for item in cross_done:
+                    self.assertEqual(_tool_data(item)["status"], "completed")
+                self.assertEqual(prov1.peak_streams, 2)
+                self.assertEqual(prov2.peak_streams, 2)
+                self.assertEqual(registry.global_peak_streams, 4)
+
+    async def test_background_jobs_wait_handoff_and_cancel(self) -> None:
+        registry = FakeProviderRegistry(stream_delay=0.015)
+        with tempfile.TemporaryDirectory() as tmp:
+            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
+                await backend.accounts.add_from_cookies(
+                    WebAIProviderType.CHATGPT, {"session": "tok1"}, label="a1"
+                )
+                await backend.accounts.add_from_cookies(
+                    WebAIProviderType.CLAUDE, {"sessionKey": "tok2"}, label="a2"
+                )
+                server = create_server(backend=backend)
+
+                # Multi-target background submission
+                multi = _tool_data(
+                    await server.call_tool(
+                        "siope_ask",
+                        {
+                            "prompt": "parallel bg",
+                            "accounts": ["a1", "a2"],
+                            "background": True,
+                        },
+                    )
+                )
+                self.assertEqual(len(multi["jobs"]), 2)
+                status_all = _tool_data(await server.call_tool("siope_ask", {"action": "status"}))
+                self.assertGreaterEqual(len(status_all["jobs"]), 2)
+
+                for job in multi["jobs"]:
+                    got = _tool_data(
+                        await server.call_tool(
+                            "siope_ask",
+                            {"action": "collect", "job_id": job["job_id"], "wait_seconds": 5.0},
+                        )
+                    )
+                    self.assertEqual(got["status"], "completed")
+                    self.assertIn("Echo(parallel bg)", got["text"])
+
+                # wait_seconds timeout hands off cleanly without cancelling the background run
+                handoff = _tool_data(
+                    await server.call_tool(
+                        "siope_ask",
+                        {"prompt": "slow handoff", "account": "a1", "wait_seconds": 0.01},
+                    )
+                )
+                self.assertTrue(handoff["timed_out"])
+                self.assertIn("job_id", handoff)
+                final = _tool_data(
+                    await server.call_tool(
+                        "siope_ask",
+                        {"action": "collect", "job_id": handoff["job_id"], "wait_seconds": 5.0},
+                    )
+                )
+                self.assertEqual(final["status"], "completed")
+                self.assertIn("Echo(slow handoff)", final["text"])
+
+                # Cancel background job cleanly
+                bg = _tool_data(
+                    await server.call_tool(
+                        "siope_ask",
+                        {"prompt": "to cancel", "account": "a1", "background": True},
+                    )
+                )
+                cancelled = _tool_data(
+                    await server.call_tool(
+                        "siope_ask", {"action": "cancel", "job_id": bg["job_id"]}
+                    )
+                )
+                self.assertEqual(cancelled["status"], "cancelled")
+
+    async def test_edit_retry_batch_read_preferences_and_resources(self) -> None:
+        registry = FakeProviderRegistry()
+        with tempfile.TemporaryDirectory() as tmp:
+            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
+                await backend.accounts.add_from_cookies(
+                    WebAIProviderType.CHATGPT, {"session": "tok1"}, label="main"
+                )
+                server = create_server(backend=backend)
+
+                # Account preferences update
+                pref_res = _tool_data(
+                    await server.call_tool(
+                        "siope_accounts",
+                        {
+                            "action": "preferences",
+                            "account": "main",
+                            "default_model": "chatgpt-flagship",
+                            "default_effort": "high",
+                        },
+                    )
+                )
+                self.assertEqual(pref_res["account"]["default_model"], "chatgpt-flagship")
+                self.assertEqual(pref_res["account"]["default_effort"], "high")
+
+                # Ask, edit, and retry
+                first = _tool_data(
+                    await server.call_tool(
+                        "siope_ask", {"prompt": "Initial question", "account": "main"}
+                    )
+                )
+                cid = first["chat_id"]
+                ai_mid = first["message_id"]
+
+                retried = _tool_data(
+                    await server.call_tool(
+                        "siope_ask",
+                        {"action": "retry", "chat_id": cid, "message_id": ai_mid},
+                    )
+                )
+                self.assertIn("Echo(Retried)", retried["text"])
+
+                edited = _tool_data(
+                    await server.call_tool(
+                        "siope_ask",
+                        {
+                            "action": "edit",
+                            "chat_id": cid,
+                            "message_id": retried["message_id"],
+                            "prompt": "Better question",
+                        },
+                    )
+                )
+                self.assertIn("Echo(Edited:Better question)", edited["text"])
+
+                # Second chat with multiple turns to verify batch read & has_older/has_newer
+                c2 = await backend.chats.create("chatgpt:main", title="Second Chat")
+                await backend.chats.save_messages(
+                    c2.id,
+                    [
+                        MessageRecord("m0", c2.id, 0, "user", "u0"),
+                        MessageRecord("m1", c2.id, 1, "assistant", "a0"),
+                        MessageRecord("m2", c2.id, 2, "user", "u1"),
+                        MessageRecord("m3", c2.id, 3, "assistant", "a1"),
+                    ],
+                )
+
+                batch = _tool_data(
+                    await server.call_tool(
+                        "siope_chats",
+                        {"action": "read", "chat_ids": [cid, c2.id], "tail": 2},
+                    )
+                )
+                self.assertEqual(len(batch["chats"]), 2)
+                c2_view = next(c for c in batch["chats"] if c["chat"]["id"] == c2.id)
+                self.assertEqual(c2_view["total_messages"], 4)
+                self.assertTrue(c2_view["has_older"])
+                self.assertFalse(c2_view["has_newer"])
+
+                # New MCP resources: siope://chat/{chat_id}/tail and siope://downloads
+                tail_res = list(await server.read_resource(f"siope://chat/{c2.id}/tail"))
+                tail_json = json.loads(tail_res[0].content)
+                self.assertEqual(tail_json["total_messages"], 4)
+                self.assertEqual(len(tail_json["messages"]), 4)
+
+                dl_res = list(await server.read_resource("siope://downloads"))
+                dl_json = json.loads(dl_res[0].content)
+                self.assertEqual(dl_json, {"downloads": []})
+
+
+if __name__ == "__main__":
+    unittest.main()

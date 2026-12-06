@@ -129,17 +129,31 @@ class FakeProjectsCollection:
 
 
 class FakeOperation:
-    def __init__(self, events: list[Any], response: Response) -> None:
+    def __init__(
+        self,
+        events: list[Any],
+        response: Response,
+        *,
+        provider: FakeAsyncProvider | None = None,
+    ) -> None:
         self._events = events
         self._response = response
+        self._provider = provider
         self.cancelled = False
 
     async def stream(self) -> AsyncIterator[Any]:
-        for item in self._events:
-            if self.cancelled:
-                break
-            await asyncio.sleep(0)
-            yield item
+        if self._provider is not None:
+            self._provider._enter_stream()
+        try:
+            for item in self._events:
+                if self.cancelled:
+                    break
+                delay = self._provider.stream_delay if self._provider is not None else 0.0
+                await asyncio.sleep(delay)
+                yield item
+        finally:
+            if self._provider is not None:
+                self._provider._exit_stream()
 
     async def wait(self) -> Response:
         return self._response
@@ -284,7 +298,28 @@ class FakeResponsesCollection:
         )
         self._chat.by_id[resp_id] = resp
         self._chat.history.append(resp)
-        return FakeOperation(events, resp)
+        return FakeOperation(events, resp, provider=self._chat.provider)
+
+    async def edit(
+        self,
+        message_id: str,
+        prompt: str,
+        *,
+        model: Any = None,
+        **metadata: Any,
+    ) -> FakeOperation:
+        del message_id, metadata
+        return await self.create(f"Edited:{prompt}", model=model)
+
+    async def retry(
+        self,
+        message_id: str,
+        *,
+        model: Any = None,
+        **metadata: Any,
+    ) -> FakeOperation:
+        del message_id, metadata
+        return await self.create("Retried", model=model)
 
 
 class FakeChat:
@@ -411,15 +446,40 @@ class FakeModelsCollection:
 
 
 class FakeAsyncProvider:
-    def __init__(self, account: Any, *, fail_providers: set[str] | None = None) -> None:
+    def __init__(
+        self,
+        account: Any,
+        *,
+        fail_providers: set[str] | None = None,
+        registry: FakeProviderRegistry | None = None,
+        stream_delay: float = 0.0,
+    ) -> None:
         self.account = account
         self.provider_type = account.provider
         self.capabilities = tuple(Capability)
         self.fail_providers = fail_providers or set()
+        self._registry = registry
+        self.stream_delay = stream_delay
+        self.active_streams = 0
+        self.peak_streams = 0
         self.models = FakeModelsCollection(str(account.provider))
         self.chats = FakeChatsCollection(self)
         self.projects = FakeProjectsCollection()
         self.session_state = SessionState.AUTHENTICATED
+
+    def _enter_stream(self) -> None:
+        self.active_streams += 1
+        if self.active_streams > self.peak_streams:
+            self.peak_streams = self.active_streams
+        if self._registry is not None:
+            self._registry.global_active_streams += 1
+            if self._registry.global_active_streams > self._registry.global_peak_streams:
+                self._registry.global_peak_streams = self._registry.global_active_streams
+
+    def _exit_stream(self) -> None:
+        self.active_streams = max(0, self.active_streams - 1)
+        if self._registry is not None:
+            self._registry.global_active_streams = max(0, self._registry.global_active_streams - 1)
 
     async def open(self) -> FakeAsyncProvider:
         return self
@@ -439,8 +499,16 @@ class FakeAsyncProvider:
 class FakeProviderRegistry:
     created: dict[str, FakeAsyncProvider] = field(default_factory=dict)
     fail_providers: set[str] = field(default_factory=set)
+    stream_delay: float = 0.0
+    global_active_streams: int = 0
+    global_peak_streams: int = 0
 
     def __call__(self, account: Any) -> FakeAsyncProvider:
-        prov = FakeAsyncProvider(account, fail_providers=self.fail_providers)
+        prov = FakeAsyncProvider(
+            account,
+            fail_providers=self.fail_providers,
+            registry=self,
+            stream_delay=self.stream_delay,
+        )
         self.created[str(account.id)] = prov
         return prov
