@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Any
 
 import orjson
+from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.mcpserver import Context, MCPServer
 
 from .formatting.errors import format_error
@@ -17,6 +19,7 @@ from .formatting.serializers import (
 )
 from .runtime.context import (
     AppContext,
+    RuntimeSettings,
     check_chat_access,
     deny_if_capped,
     filter_downloads,
@@ -24,12 +27,31 @@ from .runtime.context import (
     get_runtime_settings,
 )
 
+_resource_context: ContextVar[Context[AppContext, Any] | None] = ContextVar(
+    "siope_resource_context", default=None
+)
 
-def _require_ctx(holder: dict[str, AppContext]) -> AppContext:
-    app_ctx = holder.get("ctx")
-    if app_ctx is None:
-        raise RuntimeError("SiopeChat MCP backend context is not initialized")
-    return app_ctx
+
+async def bind_resource_context(
+    ctx: ServerRequestContext[AppContext, Any], call_next: CallNext
+) -> HandlerResult:
+    """Provide request context to static resources, which the SDK invokes without arguments."""
+    if ctx.method != "resources/read":
+        return await call_next(ctx)
+    token = _resource_context.set(Context(request_context=ctx))
+    try:
+        return await call_next(ctx)
+    finally:
+        _resource_context.reset(token)
+
+
+async def _resource_settings(
+    holder: dict[str, AppContext], ctx: Context[Any, Any] | None = None
+) -> tuple[AppContext, RuntimeSettings]:
+    if ctx is None:
+        ctx = _resource_context.get()
+    app_ctx = get_app_context(ctx, fallback=holder.get("ctx"))
+    return app_ctx, await get_runtime_settings(app_ctx, ctx)
 
 
 def register_resources(server: MCPServer[AppContext], holder: dict[str, AppContext]) -> None:
@@ -43,8 +65,7 @@ def register_resources(server: MCPServer[AppContext], holder: dict[str, AppConte
         mime_type="application/json",
     )
     async def _policy_resource() -> str:
-        app_ctx = _require_ctx(holder)
-        rt = await get_runtime_settings(app_ctx, None)
+        _, rt = await _resource_settings(holder)
         payload = prune_empty(
             {
                 "policy": rt.policy.to_summary(),
@@ -61,8 +82,7 @@ def register_resources(server: MCPServer[AppContext], holder: dict[str, AppConte
         mime_type="application/json",
     )
     async def _accounts_resource() -> str:
-        app_ctx = _require_ctx(holder)
-        rt = await get_runtime_settings(app_ctx, None)
+        app_ctx, rt = await _resource_settings(holder)
         if (err := deny_if_capped(rt.policy, "resource:accounts")) is not None:
             return orjson.dumps(err).decode("utf-8")
         accs = await app_ctx.backend.accounts.list()
@@ -78,8 +98,7 @@ def register_resources(server: MCPServer[AppContext], holder: dict[str, AppConte
         mime_type="application/json",
     )
     async def _projects_resource(account_key: str, ctx: Context[Any, Any]) -> str:
-        app_ctx = get_app_context(ctx)
-        rt = await get_runtime_settings(app_ctx, ctx)
+        app_ctx, rt = await _resource_settings(holder, ctx)
         try:
             acc = await app_ctx.backend.accounts.resolve(account_key)
             if (
@@ -108,8 +127,7 @@ def register_resources(server: MCPServer[AppContext], holder: dict[str, AppConte
         mime_type="application/json",
     )
     async def _chat_tail_resource(chat_id: str, ctx: Context[Any, Any]) -> str:
-        app_ctx = get_app_context(ctx)
-        rt = await get_runtime_settings(app_ctx, ctx)
+        app_ctx, rt = await _resource_settings(holder, ctx)
         try:
             err, _, _ = await check_chat_access(
                 app_ctx.backend, rt.policy, "resource:chat_tail", "read-only", chat_id
@@ -136,8 +154,7 @@ def register_resources(server: MCPServer[AppContext], holder: dict[str, AppConte
         mime_type="application/json",
     )
     async def _downloads_resource() -> str:
-        app_ctx = _require_ctx(holder)
-        rt = await get_runtime_settings(app_ctx, None)
+        app_ctx, rt = await _resource_settings(holder)
         if (err := deny_if_capped(rt.policy, "resource:downloads")) is not None:
             return orjson.dumps(err).decode("utf-8")
         try:

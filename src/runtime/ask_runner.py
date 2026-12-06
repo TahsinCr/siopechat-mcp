@@ -130,11 +130,7 @@ async def cleanup_unsubmitted_chat(
     backend: Any, *, created_new: bool, is_temporary: bool, chat_id: str, exc: Exception
 ) -> None:
     """Delete newly created persistent draft chats when submission failed before reaching provider."""
-    if not created_new or is_temporary:
-        return
-    if getattr(exc, "message_submitted", None) is False or isinstance(
-        exc, (BackendError, ValueError)
-    ):
+    if created_new and not is_temporary and getattr(exc, "message_submitted", None) is False:
         with contextlib.suppress(Exception):
             await backend.chats.delete(chat_id)
 
@@ -186,12 +182,15 @@ async def execute_stream(
     last_message_id: str | None = None
     warnings: list[str] = []
     tick = 0
+    stream_error: str | None = None
 
     async for update in stream_iter:
         if update.message_id:
             last_message_id = update.message_id
         if update.kind == "error":
-            raise BackendError(update.text or "Provider stream error", code="stream_error")
+            # The backend can raise the original, typed exception on the next iteration.
+            stream_error = update.error or update.text or "Provider stream error"
+            continue
         if update.kind == "text_delta" and update.delta:
             text_parts.append(update.delta)
         elif update.kind == "text_replace":
@@ -200,7 +199,7 @@ async def execute_stream(
             thinking_parts.append(update.delta)
         elif update.kind == "thinking_replace" and params.include_thinking:
             thinking_parts = [update.text]
-        elif update.kind == "source" and update.source is not None:
+        elif update.kind == "source" and update.source is not None and params.include_sources:
             sources[update.source.id or update.source.url] = update.source
         elif update.kind == "artifact" and update.artifact is not None:
             artifacts[update.artifact.id or update.artifact.name] = update.artifact
@@ -216,6 +215,9 @@ async def execute_stream(
             if tick == 1 or tick % 12 == 0 or update.kind in ("completed", "verification_begin"):
                 await safe_progress(ctx, float(tick), None, update.progress_message or update.kind)
 
+    if stream_error is not None:
+        raise BackendError(stream_error, code="stream_error")
+
     msg = final_msg
     thinking_text: str | None = None
     if params.include_thinking:
@@ -225,10 +227,8 @@ async def execute_stream(
         elif thinking_parts:
             thinking_text = "".join(thinking_parts)
 
-    msg_sources = msg.sources if msg is not None and msg.sources else tuple(sources.values())
-    msg_artifacts = (
-        msg.artifacts if msg is not None and msg.artifacts else tuple(artifacts.values())
-    )
+    msg_sources = msg.sources if msg is not None and msg.sources else sources.values()
+    msg_artifacts = msg.artifacts if msg is not None and msg.artifacts else artifacts.values()
     msg_research = msg.research if msg is not None and msg.research is not None else research
 
     payload: dict[str, Any] = {
@@ -518,6 +518,8 @@ async def fanout_targets(
             err = dict(item["error"])
             err["target"] = rec.account_key
             errors_out.append(err)
+        elif st == "cancelled":
+            errors_out.append({"code": "job_cancelled", "target": rec.account_key})
         else:
             item["timed_out"] = True
             pending_wait.append(item)

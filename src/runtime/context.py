@@ -74,18 +74,17 @@ async def filter_downloads(
     records: Any,
 ) -> list[Any]:
     """Filter download records against account, project, and chat policies."""
-    chat_projects: dict[str, str | None] = {}
+    chat_scopes: dict[str, tuple[str | None, str | None]] = {}
     visible: list[Any] = []
     for rec in records:
         acc_key = getattr(rec, "account_key", None)
         cid = getattr(rec, "chat_id", None)
         proj_id: str | None = None
         if cid:
-            if cid not in chat_projects:
-                c_acc, c_proj = await resolve_chat_scope(backend, cid)
-                chat_projects[cid] = c_proj
-                acc_key = acc_key or c_acc
-            proj_id = chat_projects[cid]
+            if cid not in chat_scopes:
+                chat_scopes[cid] = await resolve_chat_scope(backend, cid)
+            chat_account, proj_id = chat_scopes[cid]
+            acc_key = acc_key or chat_account
         if policy.allows("read-only", account=acc_key, project_id=proj_id, chat_id=cid):
             visible.append(rec)
     return visible
@@ -121,7 +120,9 @@ def attach_fallback_context(server: Any, app_ctx: AppContext) -> None:
     setattr(server, _FALLBACK_KEY, app_ctx)
 
 
-def get_app_context(ctx: Context[Any, Any] | None) -> AppContext:
+def get_app_context(
+    ctx: Context[Any, Any] | None, *, fallback: AppContext | None = None
+) -> AppContext:
     """Resolve AppContext from active request lifespan or injected test fallback."""
     if ctx is not None:
         with contextlib.suppress(AttributeError, ValueError):
@@ -129,11 +130,11 @@ def get_app_context(ctx: Context[Any, Any] | None) -> AppContext:
             lifespan_ctx = getattr(req_ctx, "lifespan_context", None)
             if isinstance(lifespan_ctx, AppContext):
                 return lifespan_ctx
-        mcp_srv = getattr(ctx, "mcp_server", None)
-        if mcp_srv is not None:
-            fb = getattr(mcp_srv, _FALLBACK_KEY, None)
-            if isinstance(fb, AppContext):
-                return fb
+        if fallback is None:
+            with contextlib.suppress(AttributeError, ValueError):
+                fallback = getattr(ctx.mcp_server, _FALLBACK_KEY, None)
+    if isinstance(fallback, AppContext):
+        return fallback
     raise RuntimeError("SiopeChat MCP backend context is not initialized")
 
 

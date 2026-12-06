@@ -68,13 +68,8 @@ def register_tools(server: MCPServer, *, read_only: bool = False) -> None:
 
     server.tool(
         name="siope_chats",
-        description=(
-            "List, read, export, or manage chats. For action='read': omit "
-            "tail/head/from_ordinal/to_ordinal/max_chars_per_message to read the FULL chat "
-            "(0-based ordinals); use tail/head for first/last N messages, include_thinking=true "
-            "for reasoning, follow next_from_ordinal when has_newer=true, or use action='export' "
-            "for very large chats."
-        ),
+        description="List, read, export, or manage chats. Read supports full history, windows, "
+        "role filters, and optional reasoning.",
         annotations=ToolAnnotations(
             title="Browse & Manage Chats",
             readOnlyHint=read_only,

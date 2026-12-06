@@ -229,3 +229,13 @@ class SerializerTests(unittest.TestCase):
         self.assertNotIn("super_secret_token_12345", leaked["error"]["message"])
         self.assertNotIn("raw_session_secret_abc", leaked["error"]["message"])
         self.assertIn("[REDACTED]", leaked["error"]["message"])
+
+        headers = format_error(
+            RuntimeError(
+                "Authorization: Bearer fake_auth_value_1234\n"
+                "Cookie: first=fake_cookie_1; second=fake_cookie_2\n" + "Details " * 100
+            )
+        )["error"]["message"]
+        self.assertNotIn("fake_", headers)
+        self.assertEqual(headers.count("[REDACTED]"), 2)
+        self.assertEqual(len(headers), 600)

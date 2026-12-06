@@ -98,9 +98,9 @@ async def siope_ask(
         Field(description="Max seconds to wait before handing off to a background job_id."),
     ] = None,
     include_thinking: Annotated[
-        bool,
-        Field(description="Include model reasoning/thinking text in the reply."),
-    ] = False,
+        bool | None,
+        Field(description="Include reasoning text. Omit to use the workspace default."),
+    ] = None,
     include_sources: Annotated[
         bool,
         Field(description="Include web citation links in the reply."),
@@ -124,7 +124,8 @@ async def siope_ask(
     model = model if model is not None else rt.config.default_model
     effort = effort if effort is not None else rt.config.default_effort
     tool_timeout = tool_timeout if tool_timeout is not None else rt.config.tool_timeout
-    include_thinking = include_thinking or rt.config.include_thinking
+    if include_thinking is None:
+        include_thinking = rt.config.include_thinking
 
     for val, name in ((wait_seconds, "wait_seconds"), (tool_timeout, "tool_timeout")):
         if (err_obj := validate_positive_float(val, name)) is not None:
@@ -245,6 +246,8 @@ async def siope_ask(
                 return collected
             if collected.get("status") == "failed" and isinstance(collected.get("error"), dict):
                 return {"error": collected["error"]}
+            if collected.get("status") == "cancelled":
+                return collected
             collected["timed_out"] = True
             collected["hint"] = (
                 "Response exceeded wait_seconds and continues in background. "

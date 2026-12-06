@@ -36,14 +36,19 @@ def prune_empty(value: Any) -> Any:
     return value
 
 
+def _field_names(fields: Sequence[str] | None) -> tuple[str, ...]:
+    if not fields:
+        return ()
+    return tuple(name for field in fields if isinstance(field, str) and (name := field.strip()))
+
+
+def _project_fields(item: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
+    return prune_empty({key: item[key] for key in names if key in item} if names else item)
+
+
 def project_fields(item: dict[str, Any], fields: Sequence[str] | None) -> dict[str, Any]:
     """Return only requested keys when `fields` is provided, then prune empties."""
-    if not fields:
-        return prune_empty(item)
-    allowed = [f.strip() for f in fields if isinstance(f, str) and f.strip()]
-    if not allowed:
-        return prune_empty(item)
-    return prune_empty({k: item[k] for k in allowed if k in item})
+    return _project_fields(item, _field_names(fields))
 
 
 def serialize_artifact(art: ArtifactRecord) -> dict[str, Any]:
@@ -197,19 +202,28 @@ def serialize_message(
     fields: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Serialize a chat message with noisy blocks excluded by default."""
-    was_truncated = max_chars is not None and max_chars >= 1 and len(msg.text) > max_chars
+    names = _field_names(fields)
+    requested = set(names) if names else None
     data: dict[str, Any] = {
         "id": msg.id,
         "ordinal": msg.ordinal,
         "role": msg.role,
-        "text": truncate_text(msg.text, max_chars),
-        "model": msg.model,
-        "effort": msg.effort,
     }
-    if was_truncated:
+    if not requested or "text" in requested:
+        data["text"] = truncate_text(msg.text, max_chars)
+    data["model"] = msg.model
+    data["effort"] = msg.effort
+    if (
+        (not requested or requested.intersection(("text_truncated", "text_chars")))
+        and max_chars is not None
+        and 0 < max_chars < len(msg.text)
+    ):
         data["text_truncated"] = True
         data["text_chars"] = len(msg.text)
-    if include_thinking:
+    if include_thinking and (
+        not requested
+        or requested.intersection(("thinking", "thinking_truncated", "thinking_chars"))
+    ):
         thinking_chunks = [p.text for p in msg.parts if p.kind == "thinking" and p.text]
         if thinking_chunks:
             thinking_text = "\n\n".join(thinking_chunks)
@@ -217,22 +231,22 @@ def serialize_message(
             if max_chars is not None and max_chars >= 1 and len(thinking_text) > max_chars:
                 data["thinking_truncated"] = True
                 data["thinking_chars"] = len(thinking_text)
-    if include_parts and msg.parts:
+    if include_parts and msg.parts and (not requested or "parts" in requested):
         data["parts"] = [
             prune_empty({"id": p.id, "kind": p.kind, "text": truncate_text(p.text, max_chars)})
             for p in msg.parts
         ]
-    if msg.artifacts:
+    if msg.artifacts and (not requested or "artifacts" in requested):
         data["artifacts"] = [serialize_artifact(a) for a in msg.artifacts]
-    if include_sources and msg.sources:
+    if include_sources and msg.sources and (not requested or "sources" in requested):
         data["sources"] = [
             serialize_source(s, include_snippet=include_source_snippets) for s in msg.sources
         ]
-    if msg.attachments:
+    if msg.attachments and (not requested or "attachments" in requested):
         data["attachments"] = [serialize_user_attachment(u) for u in msg.attachments]
-    if msg.research is not None:
+    if msg.research is not None and (not requested or "research" in requested):
         data["research"] = serialize_research(msg.research)
-    return project_fields(data, fields)
+    return _project_fields(data, names)
 
 
 def serialize_search_result(

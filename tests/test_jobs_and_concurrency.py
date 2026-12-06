@@ -9,9 +9,10 @@ import unittest
 from typing import Any
 
 from _fakes import FakeProviderRegistry
-from siopechat_backend import MessageRecord, SiopeBackend
+from siopechat_backend import MessageRecord, SiopeBackend, StreamUpdate
 from webaiprovider import WebAIProviderType
 
+from siopechat_mcp.runtime.jobs import AskJobManager
 from siopechat_mcp.server import create_server
 
 
@@ -22,6 +23,34 @@ def _tool_data(result: Any) -> dict[str, Any]:
 
 
 class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancelling_collection_leaves_the_background_job_running(self) -> None:
+        jobs = AskJobManager()
+        release = asyncio.Event()
+        self.addAsyncCleanup(jobs.aclose)
+
+        async def run(_record: Any) -> dict[str, str]:
+            await release.wait()
+            return {"text": "completed reply"}
+
+        rec = jobs.submit(
+            account_key="chatgpt:main", provider="chatgpt", chat_id="c", coro_factory=run
+        )
+
+        waiting = asyncio.Event()
+
+        async def collect() -> dict[str, Any]:
+            waiting.set()
+            return await jobs.collect(rec.job_id, wait_seconds=5)
+
+        collector = asyncio.create_task(collect())
+        await waiting.wait()
+        collector.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await collector
+        release.set()
+        result = await jobs.collect(rec.job_id, wait_seconds=1)
+        self.assertEqual((result["status"], result["text"]), ("completed", "completed reply"))
+
     async def test_per_account_limit_two_and_no_global_limit(self) -> None:
         registry = FakeProviderRegistry(stream_delay=0.012)
         with tempfile.TemporaryDirectory() as tmp:
@@ -234,17 +263,17 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 await backend.chats.save_messages(
                     c2.id,
                     [
-                        MessageRecord("m0", c2.id, 0, "user", "u0"),
-                        MessageRecord("m1", c2.id, 1, "assistant", "a0"),
-                        MessageRecord("m2", c2.id, 2, "user", "u1"),
-                        MessageRecord("m3", c2.id, 3, "assistant", "a1"),
+                        MessageRecord("m0", c2.id, 10, "user", "u0"),
+                        MessageRecord("m1", c2.id, 11, "assistant", "a0"),
+                        MessageRecord("m2", c2.id, 20, "user", "u1"),
+                        MessageRecord("m3", c2.id, 21, "assistant", "a1"),
                     ],
                 )
 
                 batch = _tool_data(
                     await server.call_tool(
                         "siope_chats",
-                        {"action": "read", "chat_ids": [cid, c2.id], "tail": 2},
+                        {"action": "read", "chat_ids": [cid, f" {c2.id} ", c2.id], "tail": 2},
                     )
                 )
                 self.assertEqual(len(batch["chats"]), 2)
@@ -253,7 +282,18 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(c2_view["has_older"])
                 self.assertFalse(c2_view["has_newer"])
 
-                # New MCP resources: siope://chat/{chat_id}/tail and siope://downloads
+                head = _tool_data(
+                    await server.call_tool(
+                        "siope_chats",
+                        {"action": "read", "chat_id": c2.id, "head": 1, "fields": ["ordinal"]},
+                    )
+                )
+                self.assertEqual(head["messages"], [{"ordinal": 10}])
+                self.assertFalse(head["has_older"])
+                self.assertTrue(head["has_newer"])
+                self.assertEqual(head["next_from_ordinal"], 11)
+
+                # MCP resources: siope://chat/{chat_id}/tail and siope://downloads
                 tail_res = list(await server.read_resource(f"siope://chat/{c2.id}/tail"))
                 tail_json = json.loads(tail_res[0].content)
                 self.assertEqual(tail_json["total_messages"], 4)
@@ -302,9 +342,9 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 # Orphan chat cleanup when first send fails before submission
                 orig_send = backend.messages.send
 
-                async def _failing_send(*_args: Any, **_kwargs: Any) -> Any:
+                async def _failing_send(chat_id: str, *_args: Any, **_kwargs: Any) -> Any:
+                    yield StreamUpdate(kind="error", chat_id=chat_id, error="Prompt too long")
                     raise PromptTooLong(message_submitted=False, provider="ChatGPT")
-                    yield  # pragma: no cover
 
                 with patch.object(backend.messages, "send", side_effect=_failing_send):
                     fail_ask = _tool_data(
@@ -313,7 +353,29 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(fail_ask["error"]["code"], "prompt_too_long")
                 chats_after = await backend.chats.list("chatgpt:ok")
                 self.assertEqual([c.id for c in chats_after.items], [c_ok.id])
-                backend.messages.send = orig_send  # type: ignore[method-assign]
+
+                async def _late_failure(chat_id: str, *args: Any, **kwargs: Any) -> Any:
+                    async for update in orig_send(chat_id, *args, **kwargs):
+                        yield update
+                    yield StreamUpdate(
+                        kind="error", chat_id=chat_id, error="Connection closed after submission"
+                    )
+
+                with patch.object(backend.messages, "send", side_effect=_late_failure):
+                    fail_ask = _tool_data(
+                        await server.call_tool(
+                            "siope_ask", {"prompt": "keep this", "account": "ok"}
+                        )
+                    )
+                self.assertEqual(fail_ask["error"]["code"], "stream_error")
+                chats_after = await backend.chats.list("chatgpt:ok")
+                (kept,) = (chat for chat in chats_after.items if chat.id != c_ok.id)
+                messages, _ = await backend.chats.get_messages(kept.id)
+                self.assertEqual(
+                    [message.text for message in messages],
+                    ["keep this", "[chatgpt] Echo(keep this)"],
+                )
+                await backend.chats.delete(kept.id)
 
                 # Partial failure isolation in parallel chats.list and projects.list
                 orig_chats_list = backend.chats.list

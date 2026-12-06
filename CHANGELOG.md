@@ -7,6 +7,18 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed
+
+- Shorten MCP initialization instructions and chat tool descriptions. Message reads with `fields` skip serialization of excluded blocks, including parts, sources, and attachments. Set `siope_ask(include_thinking=false)` to suppress reasoning text even when the workspace enables it by default.
+- Avoid duplicate chat reads in a batch and retain completed jobs in completion order without scanning all active jobs.
+
+### Fixed
+
+- Apply the requesting client's workspace policy to `siope://policy`, `siope://accounts`, and `siope://downloads`. Reuse both the account and project scope when filtering several downloads from the same chat.
+- Return accurate page flags and continuation ordinals for chat windows with gaps in message ordinals.
+- Keep background jobs running when a caller cancels collection, distinguish cancelled jobs from timeouts, and delete a newly created chat after an error only when the provider confirms the message was never submitted.
+- Preserve the original provider exception when a stream reports an error before raising it. Redact credential headers and cap diagnostic messages at 600 characters.
+
 ## [1.0.1] - 2026-12-06
 
 ### Added

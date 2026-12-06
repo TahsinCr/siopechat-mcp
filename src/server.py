@@ -13,25 +13,16 @@ from siopechat_backend import AppPaths, SiopeBackend
 
 from . import __version__
 from .config import AccessMode, PolicyManager, read_global_data_dir, resolve_cli_cap
-from .resources import register_resources
+from .resources import bind_resource_context, register_resources
 from .runtime.context import AppContext, attach_fallback_context
 from .tools import register_tools
 
 _SERVER_INSTRUCTIONS = (
-    "SiopeChat MCP connects you to local and remote WebAI accounts (ChatGPT, Claude, Gemini, Grok).\n"
-    "Operating principles:\n"
-    "1. Auth: If no accounts exist or an error indicates expired/locked/encrypted cookies, call `siope_auth`.\n"
-    "2. Asking: Call `siope_ask(prompt=...)` for single queries, pass `accounts`/`providers` for parallel fan-out, "
-    "or set `background=True` (or `wait_seconds`) for slow/multi-chat runs and retrieve results later via `siope_ask(action='collect', job_id=...)`.\n"
-    "3. Concurrency: Each account supports at most 2 active chats concurrently (queued automatically beyond 2); there is no global limit across different accounts.\n"
-    "4. Token discipline & reading chats: Use `fields` projection and `tail`/`head`/`max_chars_per_message` "
-    "for quick previews or browsing (`siope_chats`, `siope_search`). When asked to read a full chat, call "
-    "`siope_chats(action='read', chat_id=...)` with NO `tail`/`head`/`from_ordinal`/`to_ordinal`/`max_chars_per_message` "
-    "(ordinals are 0-based: `0..total_messages-1`), or use `siope_chats(action='export', chat_id=...)` for very long chats. "
-    "Pass `include_thinking=true` when the user asks to inspect reasoning; if `text_truncated` or `thinking_truncated` is true, "
-    "re-read without `max_chars_per_message`. If `has_newer=true`, continue from `next_from_ordinal`.\n"
-    "5. Policy & defaults: Read `siope://policy` for active workspace/account/project/chat permissions (`deny`/`read-only`/`ephemeral`/`read-write`) and defaults (`default_account`, `default_model`, `default_effort`).\n"
-    "6. Artifacts & recovery: Artifacts return metadata and links only—inspect on demand with `siope_files`. Follow returned error `hint` values (e.g. start a new chat without `chat_id` on `chat_rate_limit`, shorten/attach files on `prompt_too_long`)."
+    "Use siope_auth for expired or missing sessions and siope://policy for workspace permissions "
+    "and defaults. For chat previews, request only needed fields and bound the message count "
+    "and text length. For full reads, omit preview limits or export large chats. Follow "
+    "next_from_ordinal when has_newer is true. Collect background replies by job_id. "
+    "Use siope_files to inspect artifact contents on demand."
 )
 
 
@@ -96,6 +87,7 @@ def create_server(
         version=__version__,
         instructions=_SERVER_INSTRUCTIONS,
         lifespan=_lifespan,
+        middleware=[bind_resource_context],
     )
 
     if backend is not None:

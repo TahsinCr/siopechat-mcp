@@ -24,6 +24,7 @@ async def _read_single_chat(
     backend: Any,
     chat_id: str,
     *,
+    policy: EffectivePolicy,
     tail: int | None,
     head: int | None,
     from_ordinal: int | None,
@@ -37,55 +38,49 @@ async def _read_single_chat(
     sync: bool,
     fields: list[str] | None,
 ) -> dict[str, Any]:
-    is_filtered = from_ordinal is not None or to_ordinal is not None or bool(roles)
-    if is_filtered:
-        if sync:
-            msgs, matched_total = await backend.chats.get_messages(
-                chat_id,
-                tail=tail,
-                head=head,
-                from_ordinal=from_ordinal,
-                to_ordinal=to_ordinal,
-                roles=roles,
-                sync=True,
-            )
-            summary, (last_msgs, chat_total) = await asyncio.gather(
-                backend.chats.get_summary(chat_id),
-                backend.chats.get_messages(chat_id, tail=1, sync=False),
-            )
-        else:
-            summary, (msgs, matched_total), (last_msgs, chat_total) = await asyncio.gather(
-                backend.chats.get_summary(chat_id),
-                backend.chats.get_messages(
-                    chat_id,
-                    tail=tail,
-                    head=head,
-                    from_ordinal=from_ordinal,
-                    to_ordinal=to_ordinal,
-                    roles=roles,
-                    sync=False,
-                ),
-                backend.chats.get_messages(chat_id, tail=1, sync=False),
-            )
-        last_ord = last_msgs[-1].ordinal if last_msgs else (chat_total - 1)
-        has_older = bool(msgs) and msgs[0].ordinal > 0
-        has_newer = bool(msgs) and msgs[-1].ordinal < last_ord
-    else:
-        summary, (msgs, chat_total) = await asyncio.gather(
-            backend.chats.get_summary(chat_id),
-            backend.chats.get_messages(
-                chat_id,
-                tail=tail,
-                head=head,
-                from_ordinal=from_ordinal,
-                to_ordinal=to_ordinal,
-                roles=roles,
-                sync=sync,
-            ),
+    summary = await backend.chats.get_summary(chat_id)
+    if (
+        err := policy.check(
+            "chats.read",
+            "read-only",
+            account=summary.account_key,
+            project_id=summary.project_id,
+            chat_id=chat_id,
         )
-        matched_total = chat_total
+    ) is not None:
+        return err
+
+    msgs, matched_total = await backend.chats.get_messages(
+        chat_id,
+        tail=tail,
+        head=head,
+        from_ordinal=from_ordinal,
+        to_ordinal=to_ordinal,
+        roles=roles,
+        sync=sync,
+    )
+    if sync:
+        summary = await backend.chats.get_summary(chat_id)
+        if (
+            err := policy.check(
+                "chats.read",
+                "read-only",
+                account=summary.account_key,
+                project_id=summary.project_id,
+                chat_id=chat_id,
+            )
+        ) is not None:
+            return err
+
+    is_filtered = from_ordinal is not None or to_ordinal is not None or bool(roles)
+    chat_total = matched_total
+    omitted = len(msgs) < chat_total
+    has_older = omitted and tail is not None
+    has_newer = omitted and head is not None
+    if is_filtered:
+        last_msgs, chat_total = await backend.chats.get_messages(chat_id, tail=1)
         has_older = bool(msgs) and msgs[0].ordinal > 0
-        has_newer = bool(msgs) and tail is None and (msgs[-1].ordinal + 1) < chat_total
+        has_newer = bool(msgs and last_msgs) and msgs[-1].ordinal < last_msgs[-1].ordinal
 
     return prune_empty(
         {
@@ -258,18 +253,11 @@ async def siope_chats(
     ] = None,
     from_ordinal: Annotated[
         int | None,
-        Field(
-            description=(
-                "For action='read' range: 0-based inclusive start ordinal (first message is 0). "
-                "Omit to read the full chat."
-            )
-        ),
+        Field(description=("For read: inclusive starting message ordinal.")),
     ] = None,
     to_ordinal: Annotated[
         int | None,
-        Field(
-            description="For action='read' range: 0-based inclusive end ordinal. Omit to read the full chat."
-        ),
+        Field(description="For read: inclusive ending message ordinal."),
     ] = None,
     roles: Annotated[
         list[str] | None,
@@ -351,20 +339,19 @@ async def siope_chats(
             )
             return payload
 
-        if action == "read" and chat_ids:
-            clean_ids = [cid for cid in chat_ids if cid and cid.strip()]
+        if action == "read":
+            if chat_ids is not None:
+                clean_ids = list(dict.fromkeys(cid.strip() for cid in chat_ids if cid.strip()))
+            else:
+                clean_ids = [chat_id] if chat_id else []
             if not clean_ids:
-                return error_payload("validation_error", "chat_ids cannot be empty.")
+                return error_payload("validation_error", "Provide chat_id or a non-empty chat_ids.")
 
-            async def _read_checked(cid: str) -> dict[str, Any]:
-                err, _, _ = await check_chat_access(
-                    backend, rt.policy, "chats.read", "read-only", cid
-                )
-                if err is not None:
-                    return {"_policy_error": err["error"]}
+            async def _read(cid: str) -> dict[str, Any]:
                 return await _read_single_chat(
                     backend,
                     cid,
+                    policy=rt.policy,
                     tail=tail,
                     head=head,
                     from_ordinal=from_ordinal,
@@ -379,8 +366,11 @@ async def siope_chats(
                     fields=fields,
                 )
 
+            if chat_ids is None:
+                return await _read(clean_ids[0])
+
             outcomes = await asyncio.gather(
-                *(_read_checked(cid) for cid in clean_ids),
+                *(_read(cid) for cid in clean_ids),
                 return_exceptions=True,
             )
             results: list[dict[str, Any]] = []
@@ -390,8 +380,10 @@ async def siope_chats(
                     err = format_error(outcome)["error"]
                     err["chat_id"] = cid
                     errors.append(err)
-                elif "_policy_error" in outcome:
-                    err = dict(outcome["_policy_error"])
+                elif isinstance(outcome, asyncio.CancelledError):
+                    raise outcome
+                elif "error" in outcome:
+                    err = dict(outcome["error"])
                     err["chat_id"] = cid
                     errors.append(err)
                 else:
@@ -419,29 +411,11 @@ async def siope_chats(
         if not chat_id:
             return error_payload("validation_error", f"chat_id is required for action='{action}'.")
 
-        req_mode = "read-only" if action == "read" else "read-write"
         err, acc_key, _ = await check_chat_access(
-            backend, rt.policy, f"chats.{action}", req_mode, chat_id
+            backend, rt.policy, f"chats.{action}", "read-write", chat_id
         )
         if err is not None:
             return err
-        if action == "read":
-            return await _read_single_chat(
-                backend,
-                chat_id,
-                tail=tail,
-                head=head,
-                from_ordinal=from_ordinal,
-                to_ordinal=to_ordinal,
-                roles=roles,
-                max_chars_per_message=max_chars_per_message,
-                include_thinking=include_thinking,
-                include_parts=include_parts,
-                include_sources=include_sources,
-                include_source_snippets=include_source_snippets,
-                sync=sync,
-                fields=fields,
-            )
 
         if action == "rename":
             if not title or not title.strip():

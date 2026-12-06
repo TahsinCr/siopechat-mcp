@@ -7,6 +7,7 @@ import contextlib
 import math
 import time
 import uuid
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
@@ -48,6 +49,7 @@ class AskJobManager:
             max_per_account
         )
         self._jobs: dict[str, JobRecord] = {}
+        self._finished: deque[str] = deque()
 
     @contextlib.asynccontextmanager
     async def account_slot(self, account_key: str) -> AsyncIterator[None]:
@@ -115,30 +117,22 @@ class AskJobManager:
                 record.error = format_error(exc, provider=provider)["error"]
                 record.status = "failed"
             finally:
-                record.finished_at = time.monotonic()
-                self._prune_finished()
+                self._finish(record)
 
         record.task = asyncio.create_task(_runner(), name=f"siope_ask_{job_id}")
         return record
 
-    def _prune_finished(self) -> None:
-        finished = [
-            rec for rec in self._jobs.values() if rec.status in ("completed", "failed", "cancelled")
-        ]
-        excess = len(finished) - _MAX_RETAINED_FINISHED_JOBS
-        if excess <= 0:
-            return
-        finished.sort(key=lambda r: r.finished_at or r.created_at)
-        for rec in finished[:excess]:
-            self._jobs.pop(rec.job_id, None)
+    def _finish(self, record: JobRecord) -> None:
+        record.finished_at = time.monotonic()
+        self._finished.append(record.job_id)
+        if len(self._finished) > _MAX_RETAINED_FINISHED_JOBS:
+            self._jobs.pop(self._finished.popleft(), None)
 
-    def status(self, job_id: str | None = None) -> dict[str, Any]:
-        if job_id is not None:
-            rec = self._jobs.get(job_id)
-            if rec is None:
-                return error_payload("job_not_found", f"Unknown background job: {job_id}")
-            return self.summarize(rec)
-        return {"jobs": [self.summarize(rec) for rec in self._jobs.values()]}
+    def status(self, job_id: str) -> dict[str, Any]:
+        record = self._jobs.get(job_id)
+        if record is None:
+            return error_payload("job_not_found", f"Unknown background job: {job_id}")
+        return self.summarize(record)
 
     async def collect(self, job_id: str, *, wait_seconds: float | None = None) -> dict[str, Any]:
         rec = self._jobs.get(job_id)
@@ -151,8 +145,7 @@ class AskJobManager:
             and wait_seconds > 0
         )
         if rec.status in ("queued", "running") and valid_wait and rec.task is not None:
-            with contextlib.suppress(asyncio.TimeoutError, TimeoutError, asyncio.CancelledError):
-                await asyncio.wait_for(asyncio.shield(rec.task), timeout=float(wait_seconds))
+            await asyncio.wait({rec.task}, timeout=wait_seconds)
 
         if rec.status == "completed":
             return {"job_id": rec.job_id, "status": "completed", **(rec.result or {})}
@@ -176,10 +169,10 @@ class AskJobManager:
                 await backend.messages.cancel(rec.chat_id)
         if rec.task is not None and not rec.task.done():
             rec.task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await rec.task
-            if rec.status in ("queued", "running"):
+            await asyncio.wait({rec.task})
+            if rec.status == "queued":
                 rec.status = "cancelled"
+                self._finish(rec)
         return self.summarize(rec)
 
     async def aclose(self) -> None:

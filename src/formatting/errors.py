@@ -38,14 +38,18 @@ from webaiprovider.errors import (
 )
 
 _SECRET_HEADER_RE = re.compile(
-    r"(?i)\b(authorization|cookie|set-cookie|x-api-key)\s*[:=]\s*[^\s,;\"']+"
+    r"(?i)\b(authorization|cookie|set-cookie|x-api-key)[\"']?[ \t]*[:=][^\r\n]*"
 )
-_BEARER_RE = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-+/=]{12,}")
+_BEARER_RE = re.compile(r"(?i)\bbearer[ \t]+[A-Za-z0-9._\-+/=]{12,}")
+_MAX_ERROR_CHARS = 600
 
 
 def _sanitize_message(message: str) -> str:
     cleaned = _SECRET_HEADER_RE.sub(r"\1=[REDACTED]", message)
-    return _BEARER_RE.sub("Bearer [REDACTED]", cleaned)
+    cleaned = _BEARER_RE.sub("Bearer [REDACTED]", cleaned)
+    if len(cleaned) > _MAX_ERROR_CHARS:
+        return cleaned[: _MAX_ERROR_CHARS - 1] + "…"
+    return cleaned
 
 
 def _positive_finite(value: Any) -> float | None:

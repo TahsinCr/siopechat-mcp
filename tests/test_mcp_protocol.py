@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from pathlib import Path
 from typing import Any
 
 from _fakes import FakeProviderRegistry
@@ -114,9 +115,17 @@ class McpProtocolTests(unittest.IsolatedAsyncioTestCase):
         import anyio
         from mcp.client.session import ClientSession
         from mcp.shared.memory import create_client_server_memory_streams
+        from mcp.types import ListRootsResult, Root
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-            server = create_server(data_dir=tmp)
+            workspace = Path(tmp) / "workspace"
+            policy_dir = workspace / ".siopechat"
+            policy_dir.mkdir(parents=True)
+
+            async def list_roots(_context: Any) -> ListRootsResult:
+                return ListRootsResult(roots=[Root(uri=workspace.as_uri())])
+
+            server = create_server(data_dir=Path(tmp) / "data")
             async with create_client_server_memory_streams() as (
                 (client_read, client_write),
                 (server_read, server_write),
@@ -125,7 +134,9 @@ class McpProtocolTests(unittest.IsolatedAsyncioTestCase):
 
                 async with anyio.create_task_group() as tg:
                     tg.start_soon(server._lowlevel_server.run, server_read, server_write, init_opts)
-                    async with ClientSession(client_read, client_write) as client:
+                    async with ClientSession(
+                        client_read, client_write, list_roots_callback=list_roots
+                    ) as client:
                         await client.initialize()
                         listed = await client.list_tools()
                         self.assertEqual(len(listed.tools), 8)
@@ -133,4 +144,16 @@ class McpProtocolTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(acc_res.structured_content, {"accounts": []})
                         res_read = await client.read_resource("siope://accounts")
                         self.assertEqual(json.loads(res_read.contents[0].text), {"accounts": []})
-                    tg.cancel_scope.cancel()
+                        (policy_dir / "policy.json").write_text('{"default":"deny"}')
+                        policy = await client.read_resource("siope://policy")
+                        self.assertEqual(
+                            json.loads(policy.contents[0].text)["policy"]["default"], "deny"
+                        )
+                        for resource in ("accounts", "downloads"):
+                            with self.subTest(resource=resource):
+                                denied = await client.read_resource(f"siope://{resource}")
+                                self.assertEqual(
+                                    json.loads(denied.contents[0].text)["error"]["code"],
+                                    "policy_denied",
+                                )
+                    await client_write.aclose()
