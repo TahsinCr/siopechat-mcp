@@ -9,7 +9,7 @@
 
 [Repository][repository] · [Changelog][changelog] · [Latest release][releases] · [SiopeChat][siopechat] · [GPL-3.0 License][license]
 
-Standard, token-efficient **Model Context Protocol (MCP)** server for [SiopeChat][siopechat], powered by [SiopeChat Backend][siopechat-backend] (`>=1.3.0,<2`). It connects AI coding agents and desktop clients (Antigravity, Claude Code, Cursor, Codex, Gemini CLI) directly to your local WebAI accounts (ChatGPT, Claude, Gemini, Grok), conversation histories, projects, and Deep Research workflows while keeping client token usage low.
+Standard, token-efficient **Model Context Protocol (MCP)** server for [SiopeChat][siopechat], powered by [SiopeChat Backend][siopechat-backend] (`>=1.3.1,<2`). It connects AI coding agents and desktop clients (Antigravity, Claude Code, Cursor, Codex, Gemini CLI) directly to your local WebAI accounts (ChatGPT, Claude, Gemini, Grok), conversation histories, projects, and Deep Research workflows while enforcing fine-grained access policies and keeping client token usage low.
 
 > **Note:** Provider web protocols can change without notice. This project is independent and is not affiliated with OpenAI, Anthropic, Google, or xAI.
 
@@ -17,13 +17,30 @@ Standard, token-efficient **Model Context Protocol (MCP)** server for [SiopeChat
 
 Requires Python 3.10 or newer.
 
+### `uv` / `pip` (PyPI)
+
 ```bash
-pip install siopechat-mcp
-# or with uv:
 uv tool install siopechat-mcp
+# or run without installing globally:
+uvx siopechat-mcp --help
+# or with pip:
+pip install siopechat-mcp
 ```
 
-## Quick start
+### Homebrew (macOS / Linux)
+
+```bash
+brew install TahsinCr/tap/siopechat-mcp
+```
+
+*(Formula definition is maintained in [`siopechat-mcp.rb`](siopechat-mcp.rb); available on the tap once a release is published.)*
+
+### Windows (Winget / Installer) & Arch Linux (AUR) *(Planned)*
+
+- **Winget:** Manifest template in [`winget.yaml`](winget.yaml) (`winget install TahsinCr.SiopeChatMCP` — planned for upcoming releases alongside a standalone Windows installer).
+- **AUR:** Packaging template in [`PKGBUILD`](PKGBUILD) (planned for upcoming releases).
+
+## Quick Start
 
 ### `stdio` (Antigravity / Claude Code / Cursor / Codex)
 
@@ -38,28 +55,124 @@ uv tool install siopechat-mcp
 }
 ```
 
-### CLI Options
+To enforce strict read-only mode or pin a specific policy mode/workspace:
+
+```json
+{
+  "mcpServers": {
+    "siopechat-readonly": {
+      "command": "siopechat-mcp",
+      "args": ["--read-only"]
+    }
+  }
+}
+```
+
+### `streamable-http`
+
+```bash
+siopechat-mcp --transport streamable-http --host 127.0.0.1 --port 8765
+```
+
+### CLI Reference
 
 ```text
-siopechat-mcp [--transport stdio|streamable-http] [--host 127.0.0.1] [--port 8765] [--data-dir PATH] [--workspace PATH] [--mode deny|read-only|ephemeral|read-write] [--read-only] [--verbose]
-siopechat-mcp init [--global] [--workspace PATH] [--data-dir PATH] [--mode deny|read-only|ephemeral|read-write] [--force]
-siopechat-mcp policy [--workspace PATH] [--data-dir PATH] [--mode deny|read-only|ephemeral|read-write] [--read-only]
+siopechat-mcp [--transport stdio|streamable-http] [--host 127.0.0.1] [--port 8765]
+              [--data-dir PATH] [--workspace PATH]
+              [--mode deny|read-only|ephemeral|read-write] [--read-only]
+              [--verbose] [-V|--version] [-h|--help]
+
+siopechat-mcp init [--global] [--workspace PATH] [--data-dir PATH]
+                   [--mode deny|read-only|ephemeral|read-write] [--force]
+
+siopechat-mcp policy [--workspace PATH] [--data-dir PATH]
+                     [--mode deny|read-only|ephemeral|read-write] [--read-only]
 ```
+
+## Configuration & Access Policy
+
+`siopechat-mcp` separates **defaults** (`config.json`) from **security rules** (`policy.json`) across two layers:
+
+| Scope | Config Path | Policy Path | Notes |
+| --- | --- | --- | --- |
+| **Global** | `~/.siopechat/config/mcp-config.json` | `~/.siopechat/config/mcp-policy.json` | Shared across all workspaces; created via `siopechat-mcp init --global` |
+| **Workspace** | `<project>/.siopechat/config.json` | `<project>/.siopechat/policy.json` | Per-repository overrides; created via `siopechat-mcp init` |
+
+> **Workspace discovery order:** `--workspace PATH` flag → MCP `roots/list` from the client → upward walk from `cwd` looking for `.siopechat/` (explicitly skipping `~/.siopechat`).
+
+### Access Modes
+
+| Mode | List / Read / Search | `siope_ask(temporary=True)` | Persistent Chat / Edit / Auth / Downloads |
+| --- | --- | --- | --- |
+| `deny` | Blocked (`policy_denied`) | Blocked | Blocked |
+| `read-only` | Allowed (filtered) | Blocked | Blocked (`--read-only` enforces this strictly) |
+| `ephemeral` | Allowed (filtered) | Allowed | Blocked |
+| `read-write` | Allowed | Allowed | Allowed |
+
+### Security Invariants
+
+1. **Monotonic Restriction (No Escalation):** Effective permission is `min(cli_cap, global_policy, local_policy)`. A local `<project>/.siopechat/policy.json` can further restrict access (e.g., set `"default": "read-only"` and allowlist a single `project_id`), **never** relax global or `--read-only` limits.
+2. **Scope Precedence:** Within each layer, `chat_id` → `project_id` → `account_key` → `default`. An explicit `"deny"` on an outer scope (`account_key` or `project_id`) cannot be bypassed by an inner scope.
+3. **Fail-Closed & Non-Writable by AI:** Corrupt/unparseable JSON or invalid mode names fail closed to `"deny"` and report an `error` field in `siope://policy`. No MCP tool can modify config or policy files.
+4. **Global-Only `data_dir`:** A local workspace `config.json` can override `default_account`, `default_provider`, `default_model`, `default_effort`, `tool_timeout`, and `include_thinking`, while `data_dir` is honored only from global `mcp-config.json`.
+
+### Example Workspace Files
+
+`.siopechat/config.json`:
+
+```json
+{
+  "default_account": "chatgpt:work",
+  "default_model": "gpt-5",
+  "default_effort": "high",
+  "tool_timeout": 120,
+  "include_thinking": false
+}
+```
+
+`.siopechat/policy.json`:
+
+```json
+{
+  "default": "read-only",
+  "accounts": {
+    "claude:personal": "deny"
+  },
+  "projects": {
+    "proj_abc123": "read-write"
+  },
+  "chats": {
+    "chat_locked": "read-only"
+  }
+}
+```
+
+Inspect the merged effective policy and defaults at any time:
+
+```bash
+siopechat-mcp policy --workspace /path/to/project
+```
+
+## Multi-Project & Multi-AI Concurrency
+
+- **Multiple `stdio` Processes (Separate IDE Windows / Agents):** Each agent spawns its own `siopechat-mcp` process scoped to its workspace `.siopechat/` config and policy while safely sharing `~/.siopechat/data/siopechat.sqlite3` via SQLite `WAL` (`busy_timeout=5000`).
+- **Shared `streamable-http` / Multi-Root Sessions:** `PolicyManager` resolves workspace roots per MCP session (`roots/list` cached with `WeakKeyDictionary`) and hot-reloads edits to `config.json` / `policy.json` automatically using `(mtime_ns, size)` signatures—no server restart required.
+- **Per-Account Active Chat Concurrency (`<= 2`):** Each account enforces at most **2 concurrent active chats** (queued automatically beyond 2) with **no global limit across different accounts**, plus `background=True` and `wait_seconds` job handoff (`status`, `collect`, `cancel`).
 
 ## Features
 
 - **Zero Duplication Shared Runtime:** Built directly over `SiopeBackend` (`AppPaths.resolve()`), sharing accounts, sessions, L1/L2 SQLite caches, and concurrency controls with [SiopeChat][siopechat].
 - **8 Standard MCP Tools with `ToolAnnotations`:**
   - `siope_auth` — Auto-import from OS default browser cookies, interactive temporary-profile CDP login (`mode="login"` for Windows `v20` encryption), or manual JSON cookie import.
-  - `siope_accounts` — List accounts, fetch parallel model catalogs, verify session freshness, rename/enable/disable/delete, or trigger metadata sync.
-  - `siope_ask` — Prompt one provider (`chat_id` continuation or new/temporary chat) or query multiple providers in parallel (`asyncio.gather` with per-target error isolation).
-  - `siope_chats` — List chats across accounts, read SQLite-windowed message history (`tail`, `head`, `from_ordinal`, `to_ordinal`, `roles`, `max_chars_per_message`), or create/rename/branch/move/export/delete chats.
+  - `siope_accounts` — List accounts, fetch parallel model catalogs, save default `model`/`effort` preferences, verify session freshness, rename/enable/disable/delete, or trigger metadata sync.
+  - `siope_ask` — Prompt one provider (`chat_id` continuation or new/temporary chat), fan out across multiple accounts/providers in parallel, run in background (`background=True` / `wait_seconds`), or `edit`/`retry`/`cancel` messages.
+  - `siope_chats` — List chats across accounts, read SQLite-windowed message history (single `chat_id` or parallel `chat_ids` with `tail`, `head`, `from_ordinal`, `to_ordinal`, `roles`, `max_chars_per_message`), or create/rename/branch/move/export/delete chats.
   - `siope_projects` — List projects (summary without bulky instructions), inspect instructions & attachments, and manage project files.
   - `siope_search` — Fast SQLite search across chats, messages, projects, artifacts, and sources with flexible `limit`.
   - `siope_research` — Start, inspect status, pause, cancel, or await Deep Research with MCP progress updates.
   - `siope_files` — List artifact metadata and links (without dumping inline payloads), download artifacts/attachments, and read bounded text/code previews.
+- **5 Read-Only MCP Resources (Policy-Filtered):** `siope://policy`, `siope://accounts`, `siope://projects/{account_key}`, `siope://chat/{chat_id}/tail`, and `siope://downloads`.
 - **Token-Efficient Standard JSON:** Empty/null field pruning, `fields` projection, `include_thinking=False` / `include_source_snippets=False` defaults, and metadata-only artifact objects.
-- **Layered Policy, Read-Only Mode & Resources:** Configure global (`~/.siopechat/config/mcp-{config,policy}.json`) and per-workspace (`.siopechat/{config,policy}.json`) rules with `deny` / `read-only` / `ephemeral` / `read-write` scoping (`accounts`, `projects`, `chats`), strict `--read-only` enforcement, and read-only `siope://policy`, `siope://accounts`, `siope://projects/{account_key}`, `siope://chat/{chat_id}/tail`, and `siope://downloads` MCP resources.
 
 ## Development
 

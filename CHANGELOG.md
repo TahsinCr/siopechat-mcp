@@ -27,7 +27,7 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Changed
 
 - Flatten `src/siopechat_mcp` into `src/` and map `siopechat_mcp` directly to `src` in `pyproject.toml`.
-- Align `README.md`, `README-TR.md`, and `README-RU.md` with the `siopechat-backend` badge header, section skeleton (`Install`, `Quick start`, `Features`, `Development`, `Dependencies`), and reference links.
+- Align `README.md`, `README-TR.md`, and `README-RU.md` with the `siopechat-backend` badge header, section skeleton (`Install`, `Quick start`, `Features`, `Development`, `Dependencies`), and reference links, and expand them with `uv`/`pip`/`Homebrew`/planned `Winget`/`AUR` installation options, `.siopechat/{config,policy}.json` configuration & security invariants, and multi-project/multi-AI concurrency documentation.
 - Enhance `format_error` and `siope_ask` to translate `RateLimited`, `ChatRateLimit`, `PromptTooLong`, `RequestNotSentError`, and `WebAIProviderError` into actionable MCP payloads (`retry_after`, `message_submitted`, `provider`, `hint`) and surface stream `rate_limited`/`account_paused` warnings (requiring `webai-provider>=2.2.1,<3`).
 - Refactor `errors`, `jobs`, `serializers`, and `tools` (`ask`, `chats`, `projects`, `files`) to eliminate duplicated parameter plumbing, artifact/attachment serialization, and error payload assembly (`_AskParams`, `_fanout_targets`, `_list_chats`, `_list_projects`, `serialize_project_attachment`, `truncate_text`, `_SIMPLE_EXCEPTION_MAP`).
 - Refactor `policy`, `server`, `cli`, and tool policy checks around `resolve_cli_cap`, `deny_if_capped`, `check_chat_access`, `check_project_access`, `_format_fanout_error`, and `_require_ctx`, removing dead `read_only_error` / `AppContext.read_only` boilerplate.
