@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/microsoft/winget-cli/master/schemas/JSON/manifests/v1.9.0/manifest.singleton.1.9.0.json
-# Inactive template: pending Windows release (currently only Homebrew packaging is active).
+# Winget manifest template (update InstallerSha256 from next release .msi asset and submit to winget-pkgs)
 PackageIdentifier: TahsinCr.SiopeChatMCP
 PackageVersion: 1.0.0
 PackageLocale: en-US
@@ -11,9 +11,9 @@ License: GPL-3.0-only
 ShortDescription: Standard, token-efficient MCP server for SiopeChat web AI sessions, chats, projects, and Deep Research.
 Installers:
   - Architecture: x64
-    InstallerType: portable
+    InstallerType: msi
     Scope: user
-    InstallerUrl: https://github.com/TahsinCr/siopechat-mcp/releases/download/v1.0.0/siopechat-mcp-1.0.0-win-x64.exe
+    InstallerUrl: https://github.com/TahsinCr/siopechat-mcp/releases/download/v1.0.0/siopechat-mcp-1.0.0-win-x64.msi
     InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
     Commands:
       - siopechat-mcp

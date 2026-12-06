@@ -1,0 +1,40 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="SiopeChat MCP"
+    Manufacturer="TahsinCr"
+    Version="$(var.Version)"
+    UpgradeCode="D4A8E219-6F31-4B87-9C52-71F0E834A2B5"
+    Scope="perUser"
+    InstallerVersion="500">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="SiopeChatMCP">
+          <Directory Id="BINDIR" Name="bin" />
+          <Directory Id="RUNTIMEDIR" Name="runtime" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <ComponentGroup Id="BinComponents" Directory="BINDIR">
+      <Component Id="SiopeChatMcpCmd" Guid="8E12C940-3A75-4F18-B609-4D2A9E71F308">
+        <File Id="SiopeChatMcpCmdFile" Source="$(var.StageDir)\bin\siopechat-mcp.cmd" KeyPath="yes" />
+        <Environment
+          Id="PathEntry"
+          Name="PATH"
+          Value="[BINDIR]"
+          Permanent="no"
+          Part="last"
+          Action="set"
+          System="no" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="MainFeature" Title="SiopeChat MCP" Level="1">
+      <ComponentGroupRef Id="BinComponents" />
+      <Files Include="$(var.StageDir)\runtime\**" Directory="RUNTIMEDIR" />
+    </Feature>
+  </Package>
+</Wix>

@@ -120,9 +120,75 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  windows-msi:
+    name: Build Windows x64 MSI
+    needs: [verify]
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download verified distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-dist
+          path: dist
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Stage standalone Python runtime + siopechat-mcp
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $stage = "$PWD\stage"
+          $runtime = "$stage\runtime"
+          New-Item -ItemType Directory -Force -Path $runtime | Out-Null
+          uv python install 3.12 --install-dir "$stage\py"
+          $pyExe = Get-ChildItem -Path "$stage\py" -Filter "python.exe" -Recurse | Select-Object -First 1
+          $pyRoot = $pyExe.DirectoryName
+          Copy-Item -Path "$pyRoot\*" -Destination $runtime -Recurse -Force
+          Remove-Item -Recurse -Force "$stage\py"
+          $wheel = (Get-ChildItem -Path "dist\*.whl" | Select-Object -First 1).FullName
+          uv pip install --break-system-packages --python "$runtime\python.exe" $wheel
+          & "$runtime\python.exe" -m siopechat_mcp.cli --help
+          New-Item -ItemType Directory -Force -Path "$stage\bin" | Out-Null
+          $cmd = @"
+          @echo off
+          if not defined SIOPECHAT_MCP_INSTALL_METHOD set SIOPECHAT_MCP_INSTALL_METHOD=msi
+          "%~dp0..\runtime\python.exe" -m siopechat_mcp.cli %*
+          "@
+          Set-Content -Path "$stage\bin\siopechat-mcp.cmd" -Value $cmd -Encoding Ascii
+
+      - name: Install WiX Toolset and build MSI
+        shell: pwsh
+        env:
+          PKG_VERSION: ${{ needs.verify.outputs.version }}
+          DOTNET_ROLL_FORWARD: Major
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet tool install --global wix --version 5.*
+          $msiVer = ($env:PKG_VERSION -replace '[^0-9.].*$', '')
+          if ($msiVer -notmatch '^\d+\.\d+\.\d+$') { $msiVer = "1.0.0" }
+          New-Item -ItemType Directory -Force -Path "msi-out" | Out-Null
+          wix build siopechat-mcp.wxs `
+            -arch x64 `
+            -d Version=$msiVer `
+            -d StageDir="$PWD\stage" `
+            -o "msi-out\siopechat-mcp-$($env:PKG_VERSION)-win-x64.msi"
+
+      - name: Upload Windows MSI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-msi
+          path: msi-out/*.msi
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
     name: Publish to PyPI
-    needs: [verify]
+    needs: [verify, windows-msi]
     if: needs.verify.outputs.already_published == 'false'
     runs-on: ubuntu-latest
     environment: pypi
@@ -140,8 +206,8 @@ jobs:
 
   github-release:
     name: Create GitHub Release
-    needs: [verify, publish]
-    if: ${{ always() && needs.verify.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
+    needs: [verify, windows-msi, publish]
+    if: ${{ always() && needs.verify.result == 'success' && needs.windows-msi.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -150,6 +216,12 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: verified-dist
+          path: release-assets
+
+      - name: Download Windows MSI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-msi
           path: release-assets
 
       - name: Publish GitHub Release

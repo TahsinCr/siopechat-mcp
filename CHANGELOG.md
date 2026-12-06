@@ -10,6 +10,7 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Changed
 
 - Update `siopechat-mcp.rb` and `PKGBUILD` with the published PyPI `1.0.0` sdist SHA-256 checksum.
+- Add `siopechat-mcp.wxs`, `windows-msi` job in `.github/workflows/release.yml`, and align `winget.yaml` with `InstallerType: msi` for future Windows releases.
 
 ## [1.0.0] - 2026-12-06
 
