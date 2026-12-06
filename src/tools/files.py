@@ -12,6 +12,7 @@ from ..serializers import (
     serialize_artifact,
     serialize_download,
     serialize_user_attachment,
+    truncate_text,
 )
 from ._common import get_app_context, read_only_error, validate_positive_int
 
@@ -28,6 +29,13 @@ def _find_artifact(msgs: Any, *, artifact_id: str | None, message_id: str | None
             if artifact_id in (art.id, art.name):
                 return art
     return None
+
+
+async def _resolve_chat_artifact(
+    backend: Any, chat_id: str, artifact_id: str, message_id: str | None
+) -> Any | None:
+    msgs, _ = await backend.chats.get_messages(chat_id)
+    return _find_artifact(msgs, artifact_id=artifact_id, message_id=message_id)
 
 
 async def siope_files(
@@ -90,23 +98,20 @@ async def siope_files(
                         "validation_error",
                         "Provide path or (chat_id + artifact_id) for read_preview.",
                     )
-                msgs, _ = await backend.chats.get_messages(chat_id)
-                art = _find_artifact(msgs, artifact_id=artifact_id, message_id=message_id)
-                if art is None:
+                target = await _resolve_chat_artifact(backend, chat_id, artifact_id, message_id)
+                if target is None:
                     return error_payload("artifact_not_found", f"Unknown artifact: {artifact_id}")
-                target = art
             preview = await backend.downloads.read_preview(target, max_bytes=max_bytes)
             text = preview.text
             truncated = preview.truncated
-            if not preview.is_binary and max_lines is not None and max_lines >= 1:
+            if not preview.is_binary and max_lines is not None:
                 lines = text.splitlines()
                 if len(lines) > max_lines:
                     text = "\n".join(lines[:max_lines])
                     truncated = True
-            if not preview.is_binary and max_chars is not None and max_chars >= 1:
-                if len(text) > max_chars:
-                    text = text[: max_chars - 1] + "…" if max_chars > 1 else text[:max_chars]
-                    truncated = True
+            if not preview.is_binary and max_chars is not None and len(text) > max_chars:
+                text = truncate_text(text, max_chars)
+                truncated = True
             return prune_empty(
                 {
                     "name": preview.name,
@@ -141,8 +146,7 @@ async def siope_files(
                 return error_payload(
                     "validation_error", "artifact_id (or name) is required for download_artifact."
                 )
-            msgs, _ = await backend.chats.get_messages(chat_id)
-            art = _find_artifact(msgs, artifact_id=artifact_id, message_id=message_id)
+            art = await _resolve_chat_artifact(backend, chat_id, artifact_id, message_id)
             if art is None:
                 return error_payload("artifact_not_found", f"Unknown artifact: {artifact_id}")
             rec = await backend.downloads.download_artifact(chat_id, art, filename=filename)

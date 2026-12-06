@@ -22,9 +22,9 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Changed
 
 - Flatten `src/siopechat_mcp` into `src/` and map `siopechat_mcp` directly to `src` in `pyproject.toml`.
-
 - Align `README.md`, `README-TR.md`, and `README-RU.md` with the `siopechat-backend` badge header, section skeleton (`Install`, `Quick start`, `Features`, `Development`, `Dependencies`), and reference links.
 - Enhance `format_error` and `siope_ask` to translate `RateLimited`, `ChatRateLimit`, `PromptTooLong`, `RequestNotSentError`, and `WebAIProviderError` into actionable MCP payloads (`retry_after`, `message_submitted`, `provider`, `hint`) and surface stream `rate_limited`/`account_paused` warnings (requiring `webai-provider>=2.2.1,<3`).
+- Refactor `errors`, `jobs`, `serializers`, and `tools` (`ask`, `chats`, `projects`, `files`) to eliminate duplicated parameter plumbing, artifact/attachment serialization, and error payload assembly (`_AskParams`, `_fanout_targets`, `_list_chats`, `_list_projects`, `serialize_project_attachment`, `truncate_text`, `_SIMPLE_EXCEPTION_MAP`).
 
 ### Fixed
 

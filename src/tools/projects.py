@@ -8,10 +8,53 @@ from typing import Any, Literal
 from mcp.server.mcpserver import Context
 
 from ..errors import error_payload, format_error
-from ..serializers import prune_empty, serialize_project
+from ..serializers import prune_empty, serialize_project, serialize_project_attachment
 from ._common import get_app_context, read_only_error
 
 _READ_ONLY_ACTIONS = frozenset({"list", "get", "attachments"})
+
+
+async def _list_projects(
+    backend: Any,
+    *,
+    account: str | None,
+    sync: bool,
+    fields: list[str] | None,
+) -> dict[str, Any]:
+    if account:
+        acc = await backend.accounts.resolve(account)
+        projects = await backend.projects.list(acc.key, sync=sync)
+        return {
+            "projects": [
+                serialize_project(p, include_instructions=False, fields=fields) for p in projects
+            ]
+        }
+
+    targets = tuple(a for a in await backend.accounts.list() if a.enabled)
+    if not targets:
+        return {"projects": []}
+    lists = await asyncio.gather(
+        *(backend.projects.list(a.key, sync=sync) for a in targets),
+        return_exceptions=True,
+    )
+    combined = []
+    errors: list[dict[str, Any]] = []
+    for acc_info, group in zip(targets, lists, strict=True):
+        if isinstance(group, Exception):
+            err = format_error(group, provider=acc_info.provider)["error"]
+            err["account"] = acc_info.key
+            errors.append(err)
+        else:
+            combined.extend(group)
+    combined.sort(key=lambda p: (p.updated_at, p.name.lower()), reverse=True)
+    return prune_empty(
+        {
+            "projects": [
+                serialize_project(p, include_instructions=False, fields=fields) for p in combined
+            ],
+            "errors": errors or None,
+        }
+    )
 
 
 async def siope_projects(
@@ -44,42 +87,7 @@ async def siope_projects(
     backend = app_ctx.backend
     try:
         if action == "list":
-            if account:
-                acc = await backend.accounts.resolve(account)
-                projects = await backend.projects.list(acc.key, sync=sync)
-                return {
-                    "projects": [
-                        serialize_project(p, include_instructions=False, fields=fields)
-                        for p in projects
-                    ]
-                }
-
-            targets = tuple(a for a in await backend.accounts.list() if a.enabled)
-            if not targets:
-                return {"projects": []}
-            lists = await asyncio.gather(
-                *(backend.projects.list(a.key, sync=sync) for a in targets),
-                return_exceptions=True,
-            )
-            combined = []
-            errors: list[dict[str, Any]] = []
-            for acc_info, group in zip(targets, lists, strict=True):
-                if isinstance(group, Exception):
-                    err = format_error(group, provider=acc_info.provider)["error"]
-                    err["account"] = acc_info.key
-                    errors.append(err)
-                else:
-                    combined.extend(group)
-            combined.sort(key=lambda p: (p.updated_at, p.name.lower()), reverse=True)
-            return prune_empty(
-                {
-                    "projects": [
-                        serialize_project(p, include_instructions=False, fields=fields)
-                        for p in combined
-                    ],
-                    "errors": errors or None,
-                }
-            )
+            return await _list_projects(backend, account=account, sync=sync, fields=fields)
 
         if action == "create":
             acc = await backend.accounts.resolve(account)
@@ -126,17 +134,7 @@ async def siope_projects(
             atts = await backend.projects.list_attachments(project_id)
             return {
                 "project_id": project_id,
-                "attachments": [
-                    prune_empty(
-                        {
-                            "id": a.id,
-                            "name": a.name,
-                            "mime_type": a.mime_type,
-                            "size_bytes": a.size_bytes,
-                        }
-                    )
-                    for a in atts
-                ],
+                "attachments": [serialize_project_attachment(a) for a in atts],
             }
 
         if action == "attach":
@@ -145,14 +143,7 @@ async def siope_projects(
             added = await backend.projects.add_attachment(project_id, file_path)
             return {
                 "project_id": project_id,
-                "attachment": prune_empty(
-                    {
-                        "id": added.id,
-                        "name": added.name,
-                        "mime_type": added.mime_type,
-                        "size_bytes": added.size_bytes,
-                    }
-                ),
+                "attachment": serialize_project_attachment(added),
             }
 
         if action == "detach":

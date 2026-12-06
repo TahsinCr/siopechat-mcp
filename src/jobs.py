@@ -58,16 +58,19 @@ class AskJobManager:
     def get(self, job_id: str) -> JobRecord | None:
         return self._jobs.get(job_id)
 
+    def _identity(self, rec: JobRecord) -> dict[str, Any]:
+        return {
+            "job_id": rec.job_id,
+            "status": rec.status,
+            "account_key": rec.account_key,
+            "provider": rec.provider,
+            "chat_id": rec.chat_id,
+        }
+
     def summarize(self, record: JobRecord) -> dict[str, Any]:
         end = record.finished_at if record.finished_at is not None else time.monotonic()
-        payload: dict[str, Any] = {
-            "job_id": record.job_id,
-            "status": record.status,
-            "account_key": record.account_key,
-            "provider": record.provider,
-            "chat_id": record.chat_id,
-            "elapsed_seconds": round(max(0.0, end - record.created_at), 2),
-        }
+        payload = self._identity(record)
+        payload["elapsed_seconds"] = round(max(0.0, end - record.created_at), 2)
         if record.error is not None:
             payload["error"] = record.error
         return prune_empty(payload)
@@ -150,27 +153,11 @@ class AskJobManager:
 
         if rec.status == "completed":
             return {"job_id": rec.job_id, "status": "completed", **(rec.result or {})}
-        if rec.status == "failed":
-            return prune_empty(
-                {
-                    "job_id": rec.job_id,
-                    "status": "failed",
-                    "account_key": rec.account_key,
-                    "provider": rec.provider,
-                    "chat_id": rec.chat_id,
-                    "error": rec.error,
-                }
-            )
-        if rec.status == "cancelled":
-            return prune_empty(
-                {
-                    "job_id": rec.job_id,
-                    "status": "cancelled",
-                    "account_key": rec.account_key,
-                    "provider": rec.provider,
-                    "chat_id": rec.chat_id,
-                }
-            )
+        if rec.status in ("failed", "cancelled"):
+            payload = self._identity(rec)
+            if rec.status == "failed":
+                payload["error"] = rec.error
+            return prune_empty(payload)
         summary = self.summarize(rec)
         summary["hint"] = (
             f"Job is still {rec.status}. Call siope_ask(action='collect', job_id='{rec.job_id}') later."

@@ -145,6 +145,18 @@ def serialize_chat_summary(
     )
 
 
+def serialize_project_attachment(att: ProjectAttachmentRecord) -> dict[str, Any]:
+    """Serialize a project knowledge attachment record."""
+    return prune_empty(
+        {
+            "id": att.id,
+            "name": att.name,
+            "mime_type": att.mime_type,
+            "size_bytes": att.size_bytes,
+        }
+    )
+
+
 def serialize_project(
     project: ProjectRecord,
     *,
@@ -162,21 +174,11 @@ def serialize_project(
     if include_instructions:
         data["instructions"] = project.instructions
     if attachments is not None:
-        data["attachments"] = [
-            prune_empty(
-                {
-                    "id": a.id,
-                    "name": a.name,
-                    "mime_type": a.mime_type,
-                    "size_bytes": a.size_bytes,
-                }
-            )
-            for a in attachments
-        ]
+        data["attachments"] = [serialize_project_attachment(a) for a in attachments]
     return project_fields(data, fields)
 
 
-def _truncate_text(text: str, max_chars: int | None) -> str:
+def truncate_text(text: str, max_chars: int | None) -> str:
     if max_chars is None or max_chars < 1 or len(text) <= max_chars:
         return text
     if max_chars <= 1:
@@ -199,17 +201,17 @@ def serialize_message(
         "id": msg.id,
         "ordinal": msg.ordinal,
         "role": msg.role,
-        "text": _truncate_text(msg.text, max_chars),
+        "text": truncate_text(msg.text, max_chars),
         "model": msg.model,
         "effort": msg.effort,
     }
     if include_thinking:
         thinking_chunks = [p.text for p in msg.parts if p.kind == "thinking" and p.text]
         if thinking_chunks:
-            data["thinking"] = _truncate_text("\n\n".join(thinking_chunks), max_chars)
+            data["thinking"] = truncate_text("\n\n".join(thinking_chunks), max_chars)
     if include_parts and msg.parts:
         data["parts"] = [
-            prune_empty({"id": p.id, "kind": p.kind, "text": _truncate_text(p.text, max_chars)})
+            prune_empty({"id": p.id, "kind": p.kind, "text": truncate_text(p.text, max_chars)})
             for p in msg.parts
         ]
     if msg.artifacts:

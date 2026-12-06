@@ -67,6 +67,67 @@ async def _read_single_chat(
     )
 
 
+async def _list_chats(
+    backend: Any,
+    *,
+    account: str | None,
+    project_id: str | None,
+    offset: int,
+    limit: int | None,
+    sync: bool,
+    fields: list[str] | None,
+) -> tuple[dict[str, Any], str | None]:
+    if account:
+        acc = await backend.accounts.resolve(account)
+        page = await backend.chats.list(
+            acc.key, project_id=project_id, offset=offset, limit=limit, sync=sync
+        )
+        return (
+            prune_empty(
+                {
+                    "chats": [serialize_chat_summary(c, fields=fields) for c in page.items],
+                    "has_more": page.has_more,
+                }
+            ),
+            acc.provider,
+        )
+
+    targets = tuple(a for a in await backend.accounts.list() if a.enabled)
+    if not targets:
+        return {"chats": [], "total": 0, "has_more": False}, None
+    pages = await asyncio.gather(
+        *(
+            backend.chats.list(a.key, project_id=project_id, offset=0, limit=None, sync=sync)
+            for a in targets
+        ),
+        return_exceptions=True,
+    )
+    combined = []
+    errors: list[dict[str, Any]] = []
+    for acc_info, page_or_exc in zip(targets, pages, strict=True):
+        if isinstance(page_or_exc, Exception):
+            err = format_error(page_or_exc, provider=acc_info.provider)["error"]
+            err["account"] = acc_info.key
+            errors.append(err)
+        else:
+            combined.extend(page_or_exc.items)
+    combined.sort(key=lambda c: (c.updated_at, c.id), reverse=True)
+    total = len(combined)
+    sliced = combined[offset : offset + limit] if limit is not None else combined[offset:]
+    has_more = (offset + len(sliced)) < total if limit is not None else False
+    return (
+        prune_empty(
+            {
+                "chats": [serialize_chat_summary(c, fields=fields) for c in sliced],
+                "total": total,
+                "has_more": has_more,
+                "errors": errors or None,
+            }
+        ),
+        None,
+    )
+
+
 async def siope_chats(
     action: Literal[
         "list", "read", "create", "rename", "delete", "branch", "move", "export"
@@ -110,60 +171,16 @@ async def siope_chats(
     resolved_provider: str | None = None
     try:
         if action == "list":
-            if account:
-                acc = await backend.accounts.resolve(account)
-                resolved_provider = acc.provider
-                page = await backend.chats.list(
-                    acc.key,
-                    project_id=project_id,
-                    offset=offset,
-                    limit=limit,
-                    sync=sync,
-                )
-                return prune_empty(
-                    {
-                        "chats": [serialize_chat_summary(c, fields=fields) for c in page.items],
-                        "has_more": page.has_more,
-                    }
-                )
-
-            targets = tuple(a for a in await backend.accounts.list() if a.enabled)
-            if not targets:
-                return {"chats": [], "total": 0, "has_more": False}
-            pages = await asyncio.gather(
-                *(
-                    backend.chats.list(
-                        a.key,
-                        project_id=project_id,
-                        offset=0,
-                        limit=None,
-                        sync=sync,
-                    )
-                    for a in targets
-                ),
-                return_exceptions=True,
+            payload, resolved_provider = await _list_chats(
+                backend,
+                account=account,
+                project_id=project_id,
+                offset=offset,
+                limit=limit,
+                sync=sync,
+                fields=fields,
             )
-            combined = []
-            errors: list[dict[str, Any]] = []
-            for acc_info, page_or_exc in zip(targets, pages, strict=True):
-                if isinstance(page_or_exc, Exception):
-                    err = format_error(page_or_exc, provider=acc_info.provider)["error"]
-                    err["account"] = acc_info.key
-                    errors.append(err)
-                else:
-                    combined.extend(page_or_exc.items)
-            combined.sort(key=lambda c: (c.updated_at, c.id), reverse=True)
-            total = len(combined)
-            sliced = combined[offset : offset + limit] if limit is not None else combined[offset:]
-            has_more = (offset + len(sliced)) < total if limit is not None else False
-            return prune_empty(
-                {
-                    "chats": [serialize_chat_summary(c, fields=fields) for c in sliced],
-                    "total": total,
-                    "has_more": has_more,
-                    "errors": errors or None,
-                }
-            )
+            return payload
 
         if action == "read" and chat_ids:
             clean_ids = [cid for cid in chat_ids if cid and cid.strip()]
