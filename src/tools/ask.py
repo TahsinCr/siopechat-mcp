@@ -64,6 +64,7 @@ async def _send_single(
     artifacts: dict[str, Any] = {}
     research = None
     last_message_id: str | None = None
+    warnings: list[str] = []
     tick = 0
 
     _TOOL_MAP: dict[str, Any] = {
@@ -103,6 +104,9 @@ async def _send_single(
             sources[update.source.id or update.source.url] = update.source
         elif update.kind == "artifact" and update.artifact is not None:
             artifacts[update.artifact.id or update.artifact.name] = update.artifact
+        elif update.kind in ("rate_limited", "account_paused"):
+            if update.kind not in warnings:
+                warnings.append(update.kind)
         elif update.research is not None:
             research = update.research
 
@@ -150,6 +154,8 @@ async def _send_single(
         payload["artifacts"] = [serialize_artifact(a) for a in msg_artifacts]
     if msg_research is not None:
         payload["research"] = serialize_research(msg_research)
+    if warnings:
+        payload["warnings"] = warnings
     return prune_empty(payload)
 
 

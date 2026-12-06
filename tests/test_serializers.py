@@ -130,3 +130,34 @@ class SerializerTests(unittest.TestCase):
         dup = format_error(DuplicateSessionError("dup", existing_account_key="chatgpt:main"))
         self.assertEqual(dup["error"]["code"], "duplicate_session")
         self.assertEqual(dup["error"]["existing_account_key"], "chatgpt:main")
+
+    def test_format_error_handles_rate_chat_prompt_and_unsent_errors(self) -> None:
+        from webaiprovider.errors import (
+            ChatRateLimit,
+            PromptTooLong,
+            RateLimited,
+            RequestNotSentError,
+        )
+
+        rate = format_error(RateLimited(45.0, message_submitted=False, provider="Gemini"))
+        self.assertEqual(rate["error"]["code"], "rate_limited")
+        self.assertEqual(rate["error"]["provider"], "Gemini")
+        self.assertEqual(rate["error"]["retry_after"], 45.0)
+        self.assertIs(rate["error"]["message_submitted"], False)
+        self.assertIn("45 seconds", rate["error"]["hint"])
+
+        chat_lim = format_error(ChatRateLimit(message_submitted=False, provider="Claude"))
+        self.assertEqual(chat_lim["error"]["code"], "chat_rate_limit")
+        self.assertEqual(chat_lim["error"]["provider"], "Claude")
+        self.assertIn("without chat_id", chat_lim["error"]["hint"])
+
+        prompt_lim = format_error(PromptTooLong(message_submitted=False, provider="ChatGPT"))
+        self.assertEqual(prompt_lim["error"]["code"], "prompt_too_long")
+        self.assertEqual(prompt_lim["error"]["provider"], "ChatGPT")
+        self.assertIn("attachments", prompt_lim["error"]["hint"])
+
+        unsent = format_error(RequestNotSentError("before connect"), provider="grok")
+        self.assertEqual(unsent["error"]["code"], "request_not_sent")
+        self.assertEqual(unsent["error"]["provider"], "grok")
+        self.assertIs(unsent["error"]["message_submitted"], False)
+        self.assertIn("retried safely", unsent["error"]["hint"])

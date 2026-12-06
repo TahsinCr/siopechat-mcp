@@ -12,7 +12,16 @@ from siopechat_backend import (
     UnsupportedFeatureError,
     ValidationError,
 )
-from webaiprovider.errors import AccountPaused, ProfileDecryptionError, ProfilePermissionError
+from webaiprovider.errors import (
+    AccountPaused,
+    ChatRateLimit,
+    ProfileDecryptionError,
+    ProfilePermissionError,
+    PromptTooLong,
+    RateLimited,
+    RequestNotSentError,
+    WebAIProviderError,
+)
 
 
 def error_payload(
@@ -85,12 +94,75 @@ def format_error(
             ),
         )
 
+    if isinstance(exc, RateLimited):
+        delay = getattr(exc, "retry_after", None)
+        wait_hint = (
+            f"Wait {delay:g} seconds before retrying"
+            if isinstance(delay, (int, float)) and not isinstance(delay, bool) and delay > 0
+            else "Wait briefly before retrying"
+        )
+        return error_payload(
+            exc.code,
+            msg,
+            hint=f"{wait_hint}, or switch to another account/provider via siope_accounts.",
+            extra={
+                "provider": getattr(exc, "provider", None) or provider,
+                "retry_after": delay,
+                "message_submitted": getattr(exc, "message_submitted", None),
+            },
+        )
+
+    if isinstance(exc, ChatRateLimit):
+        return error_payload(
+            exc.code,
+            msg,
+            hint=(
+                "This conversation reached its limit. Call siope_ask without chat_id to start a "
+                "new chat (optionally summarize prior context with siope_chats first)."
+            ),
+            extra={
+                "provider": getattr(exc, "provider", None) or provider,
+                "message_submitted": getattr(exc, "message_submitted", None),
+            },
+        )
+
+    if isinstance(exc, PromptTooLong):
+        return error_payload(
+            exc.code,
+            msg,
+            hint=(
+                "Shorten the prompt, split it into smaller parts, or pass large text/files via "
+                "attachments."
+            ),
+            extra={
+                "provider": getattr(exc, "provider", None) or provider,
+                "message_submitted": getattr(exc, "message_submitted", None),
+            },
+        )
+
     if isinstance(exc, (AccountAuthError, AccountPaused)):
         code = exc.code if isinstance(exc, BackendError) else "session_expired"
         return error_payload(
             code,
             msg,
             hint="Call siope_accounts(action='verify', account=...) or siope_auth(...) to refresh.",
+        )
+
+    if isinstance(exc, WebAIProviderError):
+        submitted = getattr(exc, "message_submitted", None)
+        hint = (
+            "The request did not reach the provider and can be retried safely."
+            if isinstance(exc, RequestNotSentError) or submitted is False
+            else None
+        )
+        return error_payload(
+            exc.code or default_code,
+            msg,
+            hint=hint,
+            extra={
+                "provider": getattr(exc, "provider", None) or provider,
+                "message_submitted": submitted,
+            },
         )
 
     if isinstance(exc, (NotFoundError, ValidationError, UnsupportedFeatureError, BackendError)):
