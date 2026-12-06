@@ -20,6 +20,8 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - Flatten `src/siopechat_mcp` into `src/` and map `siopechat_mcp` directly to `src` in `pyproject.toml`.
 
+- Align `README.md`, `README-TR.md`, and `README-RU.md` with the `siopechat-backend` badge header, section skeleton (`Install`, `Quick start`, `Features`, `Development`, `Dependencies`), and reference links.
+
 ### Fixed
 
 - Map string `tool` selectors (`"web"`, `"research"`, `"image"`) in `siope_ask` to `webaiprovider` tool instances, align `serialize_research` with `ResearchRecord` fields, fix relative `errors` import in `tools._common`, and support static `siope://accounts` resource reads in `mcp>=2,<3`.
