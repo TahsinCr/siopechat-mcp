@@ -1,4 +1,4 @@
-"""MCP tool: siope_ask (single-target or parallel multi-provider prompting)."""
+"""MCP tool: siope_ask (foreground, parallel, and background prompting with edit/retry/cancel)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from siopechat_backend import (
 )
 
 from ..errors import error_payload, format_error
+from ..jobs import JobRecord
 from ..serializers import (
     prune_empty,
     serialize_artifact,
@@ -22,20 +23,57 @@ from ..serializers import (
 )
 from ._common import get_app_context, read_only_error, safe_progress
 
+_TOOL_MAP: dict[str, Any] = {
+    "web": WebSearchTool,
+    "research": DeepResearchTool,
+    "image": ImageGenerationTool,
+}
 
-async def _send_single(
-    app_ctx: Any,
+
+def _resolve_tool(tool: str | None) -> Any:
+    tool_key = tool.strip().lower() if isinstance(tool, str) else ""
+    if tool_key in ("", "none"):
+        return None
+    if tool_key in _TOOL_MAP:
+        return _TOOL_MAP[tool_key]()
+    raise ValueError(f"Unsupported tool: {tool}")
+
+
+async def _resolve_target_chat(
+    backend: Any,
     *,
-    prompt: str,
     chat_id: str | None,
     account: str | None,
     provider: str | None,
     project_id: str | None,
+    temporary: bool,
+) -> tuple[Any, str, bool]:
+    if chat_id is not None:
+        summary = await backend.chats.get_summary(chat_id)
+        acc_info = await backend.accounts.get(summary.account_key)
+        return acc_info, summary.id, summary.temporary
+    acc_info = await backend.accounts.resolve(account, provider=provider)
+    created = await backend.chats.create(
+        acc_info.key,
+        project_id=project_id,
+        temporary=temporary,
+    )
+    return acc_info, created.id, temporary
+
+
+async def _execute_stream(
+    app_ctx: Any,
+    *,
+    action: Literal["send", "edit", "retry"],
+    acc_info: Any,
+    target_chat_id: str,
+    is_temporary: bool,
+    prompt: str,
+    message_id: str | None,
     model: str | None,
     effort: str | None,
     tool: str | None,
     attachments: list[str] | None,
-    temporary: bool,
     include_thinking: bool,
     include_sources: bool,
     include_source_snippets: bool,
@@ -44,18 +82,33 @@ async def _send_single(
     report: bool,
 ) -> dict[str, Any]:
     backend = app_ctx.backend
-    if chat_id is not None:
-        summary = await backend.chats.get_summary(chat_id)
-        acc_info = await backend.accounts.get(summary.account_key)
-        target_chat_id = summary.id
-    else:
-        acc_info = await backend.accounts.resolve(account, provider=provider)
-        created = await backend.chats.create(
-            acc_info.key,
-            project_id=project_id,
-            temporary=temporary,
+    send_tool = _resolve_tool(tool) if action == "send" else None
+
+    if action == "edit":
+        stream_iter = backend.messages.edit(
+            target_chat_id,
+            message_id or "",
+            prompt,
+            model=model,
+            effort=effort,
         )
-        target_chat_id = created.id
+    elif action == "retry":
+        stream_iter = backend.messages.retry(
+            target_chat_id,
+            message_id or "",
+            model=model,
+            effort=effort,
+        )
+    else:
+        stream_iter = backend.messages.send(
+            target_chat_id,
+            prompt,
+            model=model,
+            effort=effort,
+            attachments=attachments,
+            tool=send_tool,
+            tool_timeout=tool_timeout,
+        )
 
     final_msg = None
     final_text_parts: list[str] = []
@@ -67,27 +120,7 @@ async def _send_single(
     warnings: list[str] = []
     tick = 0
 
-    _TOOL_MAP: dict[str, Any] = {
-        "web": WebSearchTool,
-        "research": DeepResearchTool,
-        "image": ImageGenerationTool,
-    }
-    tool_key = tool.strip().lower() if isinstance(tool, str) else ""
-    if tool_key in ("", "none"):
-        send_tool = None
-    elif tool_key in _TOOL_MAP:
-        send_tool = _TOOL_MAP[tool_key]()
-    else:
-        raise ValueError(f"Unsupported tool: {tool}")
-    async for update in backend.messages.send(
-        target_chat_id,
-        prompt,
-        model=model,
-        effort=effort,
-        attachments=attachments,
-        tool=send_tool,
-        tool_timeout=tool_timeout,
-    ):
+    async for update in stream_iter:
         if update.message_id:
             last_message_id = update.message_id
         if update.kind == "error":
@@ -141,7 +174,7 @@ async def _send_single(
         "provider": acc_info.provider,
         "model": (msg.model if msg is not None else None) or model,
         "effort": (msg.effort if msg is not None else None) or effort,
-        "temporary": temporary or None,
+        "temporary": is_temporary or None,
         "text": text,
     }
     if thinking_text:
@@ -159,9 +192,59 @@ async def _send_single(
     return prune_empty(payload)
 
 
-async def siope_ask(
+def _submit_job(
+    app_ctx: Any,
+    *,
+    action: Literal["send", "edit", "retry"],
+    acc_info: Any,
+    target_chat_id: str,
+    is_temporary: bool,
     prompt: str,
+    message_id: str | None,
+    model: str | None,
+    effort: str | None,
+    tool: str | None,
+    attachments: list[str] | None,
+    include_thinking: bool,
+    include_sources: bool,
+    include_source_snippets: bool,
+    tool_timeout: float | None,
+) -> JobRecord:
+    async def _run(_record: JobRecord) -> dict[str, Any]:
+        return await _execute_stream(
+            app_ctx,
+            action=action,
+            acc_info=acc_info,
+            target_chat_id=target_chat_id,
+            is_temporary=is_temporary,
+            prompt=prompt,
+            message_id=message_id,
+            model=model,
+            effort=effort,
+            tool=tool,
+            attachments=attachments,
+            include_thinking=include_thinking,
+            include_sources=include_sources,
+            include_source_snippets=include_source_snippets,
+            tool_timeout=tool_timeout,
+            ctx=None,
+            report=False,
+        )
+
+    return app_ctx.jobs.submit(
+        account_key=acc_info.key,
+        provider=acc_info.provider,
+        chat_id=target_chat_id,
+        coro_factory=_run,
+    )
+
+
+async def siope_ask(
+    prompt: str = "",
+    action: Literal["send", "edit", "retry", "cancel", "status", "collect"] = "send",
     chat_id: str | None = None,
+    message_id: str | None = None,
+    job_id: str | None = None,
     account: str | None = None,
     provider: str | None = None,
     accounts: list[str] | None = None,
@@ -172,18 +255,53 @@ async def siope_ask(
     tool: Literal["none", "web", "research", "image"] | None = None,
     attachments: list[str] | None = None,
     temporary: bool = False,
+    background: bool = False,
+    wait_seconds: float | None = None,
     include_thinking: bool = False,
     include_sources: bool = True,
     include_source_snippets: bool = False,
     tool_timeout: float | None = None,
     ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
-    """Send a prompt to one provider account or fan out across multiple providers in parallel."""
+    """Prompt WebAI providers (foreground, parallel, or background), edit/retry/cancel, or collect jobs."""
     app_ctx = get_app_context(ctx)
-    if not prompt or not prompt.strip():
-        return error_payload("validation_error", "prompt cannot be empty.")
-    if app_ctx.read_only and not temporary:
-        return read_only_error("siope_ask(persistent)")
+    backend = app_ctx.backend
+
+    if action == "status":
+        return app_ctx.jobs.status(job_id)
+
+    if action == "collect":
+        if not job_id:
+            return error_payload("validation_error", "job_id is required for action='collect'.")
+        return await app_ctx.jobs.collect(job_id, wait_seconds=wait_seconds)
+
+    if action == "cancel":
+        if app_ctx.read_only:
+            return read_only_error("siope_ask(cancel)")
+        if job_id:
+            return await app_ctx.jobs.cancel(job_id, backend=backend)
+        if chat_id:
+            cancelled = await backend.messages.cancel(chat_id)
+            return {"chat_id": chat_id, "cancelled": cancelled}
+        return error_payload(
+            "validation_error", "job_id or chat_id is required for action='cancel'."
+        )
+
+    if action in ("edit", "retry"):
+        if app_ctx.read_only:
+            return read_only_error(f"siope_ask({action})")
+        if not chat_id or not message_id:
+            return error_payload(
+                "validation_error",
+                f"Both chat_id and message_id are required for action='{action}'.",
+            )
+        if action == "edit" and (not prompt or not prompt.strip()):
+            return error_payload("validation_error", "prompt cannot be empty for action='edit'.")
+    else:
+        if not prompt or not prompt.strip():
+            return error_payload("validation_error", "prompt cannot be empty.")
+        if app_ctx.read_only and not temporary:
+            return read_only_error("siope_ask(persistent)")
 
     targets: list[tuple[str | None, str | None]] = []
     if accounts:
@@ -192,25 +310,88 @@ async def siope_ask(
         targets.extend((None, p) for p in providers if p and p.strip())
 
     if targets:
+        if action != "send":
+            return error_payload(
+                "validation_error", "Multi-target accounts/providers only supports action='send'."
+            )
         if chat_id is not None:
             return error_payload(
                 "validation_error",
                 "Cannot combine chat_id with multi-target accounts/providers.",
             )
-        outcomes = await asyncio.gather(
-            *(
-                _send_single(
+
+        if background:
+            jobs_out: list[dict[str, Any]] = []
+            errors_out: list[dict[str, Any]] = []
+            resolved_targets = await asyncio.gather(
+                *(
+                    _resolve_target_chat(
+                        backend,
+                        chat_id=None,
+                        account=t_acc,
+                        provider=t_prov,
+                        project_id=project_id,
+                        temporary=temporary,
+                    )
+                    for t_acc, t_prov in targets
+                ),
+                return_exceptions=True,
+            )
+            for (t_acc, t_prov), resolved in zip(targets, resolved_targets, strict=True):
+                if isinstance(resolved, Exception):
+                    err = format_error(resolved, provider=t_prov)["error"]
+                    err["target"] = t_acc or t_prov
+                    errors_out.append(err)
+                    continue
+                acc_info, target_chat_id, is_temp = resolved
+                rec = _submit_job(
                     app_ctx,
+                    action="send",
+                    acc_info=acc_info,
+                    target_chat_id=target_chat_id,
+                    is_temporary=is_temp,
                     prompt=prompt,
-                    chat_id=None,
-                    account=t_acc,
-                    provider=t_prov,
-                    project_id=project_id,
+                    message_id=None,
                     model=model,
                     effort=effort,
                     tool=tool,
                     attachments=attachments,
-                    temporary=temporary,
+                    include_thinking=include_thinking,
+                    include_sources=include_sources,
+                    include_source_snippets=include_source_snippets,
+                    tool_timeout=tool_timeout,
+                )
+                jobs_out.append(app_ctx.jobs.summarize(rec))
+            return prune_empty(
+                {
+                    "jobs": jobs_out,
+                    "errors": errors_out or None,
+                    "hint": "Call siope_ask(action='status') or siope_ask(action='collect', job_id=...) later.",
+                }
+            )
+
+        async def _run_multi_target(t_acc: str | None, t_prov: str | None) -> dict[str, Any]:
+            acc_info, target_chat_id, is_temp = await _resolve_target_chat(
+                backend,
+                chat_id=None,
+                account=t_acc,
+                provider=t_prov,
+                project_id=project_id,
+                temporary=temporary,
+            )
+            async with app_ctx.jobs.account_slot(acc_info.key):
+                return await _execute_stream(
+                    app_ctx,
+                    action="send",
+                    acc_info=acc_info,
+                    target_chat_id=target_chat_id,
+                    is_temporary=is_temp,
+                    prompt=prompt,
+                    message_id=None,
+                    model=model,
+                    effort=effort,
+                    tool=tool,
+                    attachments=attachments,
                     include_thinking=include_thinking,
                     include_sources=include_sources,
                     include_source_snippets=include_source_snippets,
@@ -218,8 +399,9 @@ async def siope_ask(
                     ctx=ctx,
                     report=False,
                 )
-                for t_acc, t_prov in targets
-            ),
+
+        outcomes = await asyncio.gather(
+            *(_run_multi_target(t_acc, t_prov) for t_acc, t_prov in targets),
             return_exceptions=True,
         )
         results: list[dict[str, Any]] = []
@@ -234,24 +416,72 @@ async def siope_ask(
         return prune_empty({"results": results, "errors": errors or None})
 
     try:
-        return await _send_single(
-            app_ctx,
-            prompt=prompt,
+        acc_info, target_chat_id, is_temp = await _resolve_target_chat(
+            backend,
             chat_id=chat_id,
             account=account,
             provider=provider,
             project_id=project_id,
-            model=model,
-            effort=effort,
-            tool=tool,
-            attachments=attachments,
             temporary=temporary,
-            include_thinking=include_thinking,
-            include_sources=include_sources,
-            include_source_snippets=include_source_snippets,
-            tool_timeout=tool_timeout,
-            ctx=ctx,
-            report=True,
         )
+
+        if background or (wait_seconds is not None and wait_seconds > 0):
+            rec = _submit_job(
+                app_ctx,
+                action=action,
+                acc_info=acc_info,
+                target_chat_id=target_chat_id,
+                is_temporary=is_temp,
+                prompt=prompt,
+                message_id=message_id,
+                model=model,
+                effort=effort,
+                tool=tool,
+                attachments=attachments,
+                include_thinking=include_thinking,
+                include_sources=include_sources,
+                include_source_snippets=include_source_snippets,
+                tool_timeout=tool_timeout,
+            )
+            if background:
+                summary_payload = app_ctx.jobs.summarize(rec)
+                summary_payload["hint"] = (
+                    f"Call siope_ask(action='collect', job_id='{rec.job_id}') later to fetch the response."
+                )
+                return summary_payload
+            collected = await app_ctx.jobs.collect(rec.job_id, wait_seconds=wait_seconds)
+            if collected.get("status") == "completed":
+                collected.pop("job_id", None)
+                collected.pop("status", None)
+                return collected
+            if collected.get("status") == "failed" and isinstance(collected.get("error"), dict):
+                return {"error": collected["error"]}
+            collected["timed_out"] = True
+            collected["hint"] = (
+                f"Response exceeded wait_seconds and continues in background. "
+                f"Call siope_ask(action='collect', job_id='{rec.job_id}') later."
+            )
+            return collected
+
+        async with app_ctx.jobs.account_slot(acc_info.key):
+            return await _execute_stream(
+                app_ctx,
+                action=action,
+                acc_info=acc_info,
+                target_chat_id=target_chat_id,
+                is_temporary=is_temp,
+                prompt=prompt,
+                message_id=message_id,
+                model=model,
+                effort=effort,
+                tool=tool,
+                attachments=attachments,
+                include_thinking=include_thinking,
+                include_sources=include_sources,
+                include_source_snippets=include_source_snippets,
+                tool_timeout=tool_timeout,
+                ctx=ctx,
+                report=True,
+            )
     except Exception as exc:
         return format_error(exc, provider=provider)

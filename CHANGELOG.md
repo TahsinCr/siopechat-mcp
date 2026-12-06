@@ -15,6 +15,8 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Add 8 standard MCP tools with explicit `ToolAnnotations`: `siope_auth`, `siope_accounts`, `siope_ask` (single & parallel multi-provider), `siope_chats`, `siope_projects`, `siope_search`, `siope_research`, and `siope_files`.
 - Add comprehensive `unittest` suite covering serializers, all 8 MCP tools, live `ClientSession` memory-stream wire round-trip with `SiopeBackend` lifespan, `ToolAnnotations`, `--read-only` enforcement, and `README.md` documentation.
 - Add Turkish (`README-TR.md`) and Russian (`README-RU.md`) README translations with cross-language header links matching `siopechat-backend`.
+- Add `AskJobManager` (`src/jobs.py`) enforcing `<=2` concurrent active chats per account (`flowcoord.AsyncKeyedConcurrencyLimiter(2)`) with no global limit across different accounts, plus `background=True`, `wait_seconds` timeout handoff, `status`, `collect`, and `cancel` job controls in `siope_ask`.
+- Add `edit` and `retry` actions to `siope_ask`, parallel batch `chat_ids` reading and `has_older`/`has_newer` pagination flags to `siope_chats`, `preferences` (`default_model`/`default_effort`) to `siope_accounts`, background `prepare_enabled()` lifespan prewarming, `siope://chat/{chat_id}/tail` & `siope://downloads` resources, and clear 5-rule MCP server `instructions`.
 
 ### Changed
 

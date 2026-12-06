@@ -36,8 +36,8 @@ def register_tools(server: MCPServer, *, read_only: bool = False) -> None:
     server.tool(
         name="siope_accounts",
         description=(
-            "Manage accounts, fetch model catalogs, verify freshness, or trigger metadata sync "
-            "(models, projects, chat list)."
+            "Manage accounts, fetch parallel model catalogs, save default model/effort preferences, "
+            "verify freshness, or trigger metadata sync (models, projects, chat list)."
         ),
         annotations=ToolAnnotations(
             title="Manage SiopeChat Accounts & Models",
@@ -52,8 +52,9 @@ def register_tools(server: MCPServer, *, read_only: bool = False) -> None:
     server.tool(
         name="siope_ask",
         description=(
-            "Send a prompt to one provider account (continuing chat_id or starting persistent/temporary "
-            "chat) or query multiple providers in parallel. Returns artifact metadata/links only."
+            "Send a prompt (foreground, parallel multi-target, or background=True with job_id "
+            "status/collect/cancel), edit/retry messages, or hand off slow runs via wait_seconds. "
+            "Enforces <=2 concurrent active chats per account (no global limit). Artifact metadata/links only."
         ),
         annotations=ToolAnnotations(
             title="Ask Web AI Providers",
@@ -68,8 +69,8 @@ def register_tools(server: MCPServer, *, read_only: bool = False) -> None:
     server.tool(
         name="siope_chats",
         description=(
-            "List chats, read windowed message history (tail/head/ordinal/roles), or manage chats "
-            "(create, rename, delete, branch, move, export). Returns artifact metadata/links only."
+            "List chats, read windowed message history (single chat_id or parallel chat_ids with "
+            "tail/head/ordinal/roles), or manage chats (create, rename, delete, branch, move, export)."
         ),
         annotations=ToolAnnotations(
             title="Browse & Manage Chats",

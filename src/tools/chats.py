@@ -14,12 +14,66 @@ from ._common import get_app_context, read_only_error
 _READ_ONLY_ACTIONS = frozenset({"list", "read"})
 
 
+async def _read_single_chat(
+    backend: Any,
+    chat_id: str,
+    *,
+    tail: int | None,
+    head: int | None,
+    from_ordinal: int | None,
+    to_ordinal: int | None,
+    roles: list[str] | None,
+    max_chars_per_message: int | None,
+    include_thinking: bool,
+    include_parts: bool,
+    include_sources: bool,
+    include_source_snippets: bool,
+    sync: bool,
+    fields: list[str] | None,
+) -> dict[str, Any]:
+    summary, (msgs, total) = await asyncio.gather(
+        backend.chats.get_summary(chat_id),
+        backend.chats.get_messages(
+            chat_id,
+            tail=tail,
+            head=head,
+            from_ordinal=from_ordinal,
+            to_ordinal=to_ordinal,
+            roles=roles,
+            sync=sync,
+        ),
+    )
+    has_older = bool(msgs) and msgs[0].ordinal > 0
+    has_newer = bool(msgs) and (msgs[-1].ordinal + 1) < total
+    return prune_empty(
+        {
+            "chat": serialize_chat_summary(summary),
+            "total_messages": total,
+            "has_older": has_older,
+            "has_newer": has_newer,
+            "messages": [
+                serialize_message(
+                    m,
+                    include_thinking=include_thinking,
+                    include_parts=include_parts,
+                    include_sources=include_sources,
+                    include_source_snippets=include_source_snippets,
+                    max_chars=max_chars_per_message,
+                    fields=fields,
+                )
+                for m in msgs
+            ],
+        }
+    )
+
+
 async def siope_chats(
     action: Literal[
         "list", "read", "create", "rename", "delete", "branch", "move", "export"
     ] = "list",
     account: str | None = None,
     chat_id: str | None = None,
+    chat_ids: list[str] | None = None,
     project_id: str | None = None,
     title: str | None = None,
     message_id: str | None = None,
@@ -42,7 +96,7 @@ async def siope_chats(
     fields: list[str] | None = None,
     ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
-    """List chats, read windowed message history, or manage chat lifecycle."""
+    """List chats, read windowed message history (single or batch), or manage chat lifecycle."""
     app_ctx = get_app_context(ctx)
     if app_ctx.read_only and action not in _READ_ONLY_ACTIONS:
         return read_only_error(f"chats.{action}")
@@ -94,6 +148,43 @@ async def siope_chats(
                 }
             )
 
+        if action == "read" and chat_ids:
+            clean_ids = [cid for cid in chat_ids if cid and cid.strip()]
+            if not clean_ids:
+                return error_payload("validation_error", "chat_ids cannot be empty.")
+            outcomes = await asyncio.gather(
+                *(
+                    _read_single_chat(
+                        backend,
+                        cid,
+                        tail=tail,
+                        head=head,
+                        from_ordinal=from_ordinal,
+                        to_ordinal=to_ordinal,
+                        roles=roles,
+                        max_chars_per_message=max_chars_per_message,
+                        include_thinking=include_thinking,
+                        include_parts=include_parts,
+                        include_sources=include_sources,
+                        include_source_snippets=include_source_snippets,
+                        sync=sync,
+                        fields=fields,
+                    )
+                    for cid in clean_ids
+                ),
+                return_exceptions=True,
+            )
+            results: list[dict[str, Any]] = []
+            errors: list[dict[str, Any]] = []
+            for cid, outcome in zip(clean_ids, outcomes, strict=True):
+                if isinstance(outcome, Exception):
+                    err = format_error(outcome)["error"]
+                    err["chat_id"] = cid
+                    errors.append(err)
+                else:
+                    results.append(outcome)
+            return prune_empty({"chats": results, "errors": errors or None})
+
         if action == "create":
             acc = await backend.accounts.resolve(account)
             created = await backend.chats.create(
@@ -108,33 +199,21 @@ async def siope_chats(
             return error_payload("validation_error", f"chat_id is required for action='{action}'.")
 
         if action == "read":
-            summary = await backend.chats.get_summary(chat_id)
-            msgs, total = await backend.chats.get_messages(
+            return await _read_single_chat(
+                backend,
                 chat_id,
                 tail=tail,
                 head=head,
                 from_ordinal=from_ordinal,
                 to_ordinal=to_ordinal,
                 roles=roles,
+                max_chars_per_message=max_chars_per_message,
+                include_thinking=include_thinking,
+                include_parts=include_parts,
+                include_sources=include_sources,
+                include_source_snippets=include_source_snippets,
                 sync=sync,
-            )
-            return prune_empty(
-                {
-                    "chat": serialize_chat_summary(summary),
-                    "total_messages": total,
-                    "messages": [
-                        serialize_message(
-                            m,
-                            include_thinking=include_thinking,
-                            include_parts=include_parts,
-                            include_sources=include_sources,
-                            include_source_snippets=include_source_snippets,
-                            max_chars=max_chars_per_message,
-                            fields=fields,
-                        )
-                        for m in msgs
-                    ],
-                }
+                fields=fields,
             )
 
         if action == "rename":

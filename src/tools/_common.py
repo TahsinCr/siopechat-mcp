@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ..errors import error_payload
+from ..jobs import AskJobManager
 
 if TYPE_CHECKING:
     from mcp.server.mcpserver import Context
@@ -19,6 +20,7 @@ class AppContext:
 
     backend: SiopeBackend
     read_only: bool = False
+    jobs: AskJobManager = field(default_factory=AskJobManager)
 
 
 _FALLBACK_KEY = "_siope_app_context"

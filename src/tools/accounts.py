@@ -16,15 +16,17 @@ _READ_ONLY_ACTIONS = frozenset({"list", "models"})
 
 async def siope_accounts(
     action: Literal[
-        "list", "models", "sync", "verify", "rename", "enable", "disable", "delete"
+        "list", "models", "sync", "verify", "rename", "preferences", "enable", "disable", "delete"
     ] = "list",
     account: str | None = None,
     new_label: str | None = None,
+    default_model: str | None = None,
+    default_effort: str | None = None,
     force_refresh: bool = False,
     fields: list[str] | None = None,
     ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
-    """Manage accounts, fetch models, verify sessions, and trigger metadata sync."""
+    """Manage accounts, fetch models, set default preferences, verify sessions, and sync metadata."""
     app_ctx = get_app_context(ctx)
     if app_ctx.read_only and action not in _READ_ONLY_ACTIONS:
         return read_only_error(f"accounts.{action}")
@@ -88,6 +90,18 @@ async def siope_accounts(
             if not new_label or not new_label.strip():
                 return error_payload("validation_error", "new_label is required for rename.")
             updated = await backend.accounts.rename(acc.key, new_label)
+            return {"account": serialize_account(updated, fields=fields)}
+        if action == "preferences":
+            if default_model is None and default_effort is None:
+                return error_payload(
+                    "validation_error",
+                    "default_model or default_effort is required for preferences.",
+                )
+            updated = await backend.accounts.set_preferences(
+                acc.key,
+                default_model=default_model,
+                default_effort=default_effort,
+            )
             return {"account": serialize_account(updated, fields=fields)}
         if action == "enable":
             return {
