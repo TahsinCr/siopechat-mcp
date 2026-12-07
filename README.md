@@ -8,42 +8,100 @@
 
 # SiopeChat MCP
 
-[Repository][repository] · [Changelog][changelog] · [Latest release][releases] · [SiopeChat][siopechat] · [GPL-3.0 License][license]
+[Repository][repository] · [Changelog][changelog] · [Latest release][releases] · [SiopeChat][siopechat] · [SiopeChat Backend][siopechat-backend] · [GPL-3.0 License][license]
 
-Standard, token-efficient **Model Context Protocol (MCP)** server for [SiopeChat][siopechat], powered by [SiopeChat Backend][siopechat-backend] (`>=1.3.1,<2`). It connects AI coding agents and desktop clients (Antigravity, Claude Code, Cursor, Codex, Gemini CLI) directly to your local WebAI accounts (ChatGPT, Claude, Gemini, Grok), conversation histories, projects, and Deep Research workflows while enforcing fine-grained access policies and keeping client token usage low.
+**Connect Antigravity, Claude Code, Cursor, Codex, and Gemini CLI directly to your local ChatGPT, Gemini, Claude, and Grok web sessions.**
 
-> **Note:** Provider web protocols can change without notice. This project is independent and is not affiliated with OpenAI, Anthropic, Google, or xAI.
+Give your coding agents direct, policy-controlled access to your existing WebAI accounts, conversation histories, projects, and Deep Research workflows—while sharing the same local SQLite archive as [SiopeChat][siopechat] and keeping client token usage low.
 
-## Install
+> **Scope note:** SiopeChat MCP is an independent Model Context Protocol (MCP) server for web chat sessions. It uses your existing browser sessions and requires **no official developer API keys**. Provider web protocols can change without notice; this project is not affiliated with OpenAI, Anthropic, Google, or xAI.
 
-Requires Python 3.10 or newer.
+[Highlights][features] · [SiopeChat Ecosystem][ecosystem] · [Installation][install] · [Quick Start][quickstart] · [MCP Tools & Resources][tools] · [Access Policy][policy] · [Architecture & Concurrency][architecture] · [Dependencies][dependencies]
 
-### `uv` / `pip` (PyPI)
+---
 
-```bash
+## Highlights
+
+### Zero-Duplication Shared Runtime & Unlimited Multi-Account Access
+
+Built directly on [SiopeChat Backend][siopechat-backend], `siopechat-mcp` shares the exact same `siopechat.sqlite3` database, browser sessions, L1/L2 caches, and project catalog as the [SiopeChat][siopechat] terminal workspace. Connect as many accounts as you need—across different providers or multiple accounts on the same provider—either once in the terminal or directly via `siope_auth`.
+
+### Parallel Multi-Provider Fan-Out & Background Jobs
+
+Prompt a single provider (`chat_id` continuation or new/temporary chat) or fan out one question across multiple accounts and providers in parallel with `siope_ask`. Long-running prompts and Deep Research tasks can run asynchronously (`background=True`, `wait_seconds`, `status`, `collect`, `cancel`) with up to **2 concurrent active chats per account** and **no global limit across different accounts**.
+
+### Strict Layered Access Control (Fail-Closed)
+
+Separate workspace defaults (`config.json`) from security rules (`policy.json`) across global (`~/.siopechat/config/`) and per-project (`.siopechat/`) layers. Enforce `deny`, `read-only`, `ephemeral`, or `read-write` access per account, project, or chat with monotonic restriction—workspace files can only tighten permissions, never escalate them, and no MCP tool can modify config or policy files.
+
+### Token-Efficient Standard JSON
+
+Engineered to keep coding agent context windows lean: empty/null field pruning, `fields` projection (skipping serialization of excluded blocks), `include_thinking=False` and `include_source_snippets=False` defaults, SQLite-windowed history reads (`tail`, `head`, `from_ordinal`, `to_ordinal`, `roles`, `max_chars_per_message`), and metadata-only artifact payloads without inline binary dumps.
+
+---
+
+## The SiopeChat Ecosystem
+
+SiopeChat MCP is part of a modular family sharing the same local database, browser sessions, and project structure:
+
+| Component | Role | When to Use It |
+| --- | --- | --- |
+| **[SiopeChat][siopechat]** | Split-pane Textual terminal workspace | Daily multi-model chatting, side-by-side comparisons, project work, and research |
+| **[SiopeChat Backend][siopechat-backend]** | UI-agnostic, pure-`asyncio` Python core library | Building your own interface, automation scripts, or bots on top of SiopeChat |
+| **[SiopeChat MCP][repository]** *(this repo)* | Standard, token-efficient Model Context Protocol (MCP) server | Connecting coding agents like Antigravity, Claude Code, Cursor, Codex, or Gemini CLI directly to your local SiopeChat accounts, chat histories, projects, and Deep Research workflows |
+
+All three share the same `siopechat.sqlite3` store and session configuration—an account you connect in the terminal is immediately available to the MCP server, and vice versa.
+
+---
+
+## Installation
+
+Requires **Python 3.10+**.
+
+### PyPI (`uv`, `pipx`, or `pip`) — Linux / macOS / Windows
+
+```sh
+# with uv (recommended):
 uv tool install siopechat-mcp
+
 # or run without installing globally:
 uvx siopechat-mcp --help
-# or with pip:
-pip install siopechat-mcp
+
+# or with pipx:
+pipx install siopechat-mcp
+
+# or directly with pip:
+python -m pip install -U siopechat-mcp
 ```
 
-### Homebrew (macOS / Linux)
+### Homebrew (macOS and Linux)
 
-```bash
+```sh
 brew install TahsinCr/tap/siopechat-mcp
 ```
 
-*(Formula definition is maintained in [`siopechat-mcp.rb`](siopechat-mcp.rb); available on the tap once a release is published.)*
+<details>
+<summary><strong>Install from source, Windows (Winget / MSI), or Arch Linux (PKGBUILD)</strong></summary>
 
-### Windows (Winget / Installer) & Arch Linux (AUR) *(Planned)*
+**From source (with `uv`):**
 
-- **Winget:** Manifest template in [`winget.yaml`](winget.yaml) (`winget install TahsinCr.SiopeChatMCP` — planned for upcoming releases alongside a standalone Windows installer).
-- **AUR:** Packaging template in [`PKGBUILD`](PKGBUILD) (planned for upcoming releases).
+```sh
+git clone https://github.com/TahsinCr/siopechat-mcp.git
+cd siopechat-mcp
+uv sync
+uv run siopechat-mcp --help
+```
+
+- **Windows (Winget / `.msi`):** Manifest and WiX templates are maintained in [`winget.yaml`](winget.yaml) and [`siopechat-mcp.wxs`](siopechat-mcp.wxs) (`winget install TahsinCr.SiopeChatMCP` — planned for upcoming releases).
+- **Arch Linux (AUR):** Packaging template is available in [`PKGBUILD`](PKGBUILD).
+
+</details>
+
+---
 
 ## Quick Start
 
-### `stdio` (Antigravity / Claude Code / Cursor / Codex)
+### `stdio` (Antigravity / Claude Code / Cursor / Codex / Gemini CLI)
 
 ```json
 {
@@ -71,7 +129,7 @@ To enforce strict read-only mode or pin a specific policy mode/workspace:
 
 ### `streamable-http`
 
-```bash
+```sh
 siopechat-mcp --transport streamable-http --host 127.0.0.1 --port 8765
 ```
 
@@ -90,7 +148,34 @@ siopechat-mcp policy [--workspace PATH] [--data-dir PATH]
                      [--mode deny|read-only|ephemeral|read-write] [--read-only]
 ```
 
-## Configuration & Access Policy
+---
+
+## MCP Tools and Resources
+
+### 8 Standard MCP Tools (with `ToolAnnotations`)
+
+| Tool | Capabilities |
+| --- | --- |
+| **`siope_auth`** | Auto-import from OS default browser cookies, interactive temporary-profile CDP login (`mode="login"` for Windows `v20` encryption), or manual JSON cookie import |
+| **`siope_accounts`** | List accounts, fetch parallel model catalogs, save default `model`/`effort` preferences, verify session freshness, rename/enable/disable/delete, or trigger metadata sync |
+| **`siope_ask`** | Prompt one provider (`chat_id` continuation or new/temporary chat), fan out across multiple accounts/providers in parallel, run in background (`background=True` / `wait_seconds`), or `edit`/`retry`/`cancel` messages |
+| **`siope_chats`** | List chats across accounts, read SQLite-windowed message history (single `chat_id` or parallel `chat_ids` with `tail`, `head`, `from_ordinal`, `to_ordinal`, `roles`, `max_chars_per_message`), or create/rename/branch/move/export/delete chats |
+| **`siope_projects`** | List projects (compact summaries without bulky instructions), inspect instructions & attachments, and manage project files |
+| **`siope_search`** | Fast SQLite search across chats, messages, projects, artifacts, and sources with flexible `limit` |
+| **`siope_research`** | Start, inspect status, pause, cancel, or await Deep Research with MCP progress updates |
+| **`siope_files`** | List artifact metadata and links (without dumping inline payloads), download artifacts/attachments, and read bounded text/code previews |
+
+### 5 Read-Only MCP Resources (Policy-Filtered)
+
+- `siope://policy` — Effective merged access policy and active workspace diagnostics
+- `siope://accounts` — Enabled and permitted accounts
+- `siope://projects/{account_key}` — Projects visible under the active policy for an account
+- `siope://chat/{chat_id}/tail` — Recent messages of a permitted chat
+- `siope://downloads` — Locally downloaded artifacts and attachments filtered by policy
+
+---
+
+## Configuration and Access Policy
 
 `siopechat-mcp` separates **defaults** (`config.json`) from **security rules** (`policy.json`) across two layers:
 
@@ -110,7 +195,7 @@ siopechat-mcp policy [--workspace PATH] [--data-dir PATH]
 | `ephemeral` | Allowed | Allowed | Blocked |
 | `read-write` | Allowed | Allowed | Allowed |
 
-*(Note: Visibility filtering is orthogonal to modes—any account, project, or chat set to `"deny"` is always hidden from list/search/resource outputs even when `default` is `read-write`, `ephemeral`, or `read-only`.)*
+*(Visibility filtering is orthogonal to modes—any account, project, or chat set to `"deny"` is always hidden from list/search/resource outputs even when `default` is `read-write`, `ephemeral`, or `read-only`.)*
 
 ### Security Invariants
 
@@ -126,7 +211,7 @@ siopechat-mcp policy [--workspace PATH] [--data-dir PATH]
 ```json
 {
   "default_account": "chatgpt:work",
-  "default_model": "gpt-5",
+  "default_model": "gpt-6-2-thinking",
   "default_effort": "high",
   "tool_timeout": 120,
   "include_thinking": false
@@ -152,44 +237,39 @@ siopechat-mcp policy [--workspace PATH] [--data-dir PATH]
 
 Inspect the merged effective policy and defaults at any time:
 
-```bash
+```sh
 siopechat-mcp policy --workspace /path/to/project
 ```
 
-## Multi-Project & Multi-AI Concurrency
+---
+
+## Architecture, Concurrency, and Development
+
+### Multi-Project & Multi-AI Concurrency
 
 - **Multiple `stdio` Processes (Separate IDE Windows / Agents):** Each agent spawns its own `siopechat-mcp` process scoped to its workspace `.siopechat/` config and policy while safely sharing `~/.siopechat/data/siopechat.sqlite3` via SQLite `WAL` (`busy_timeout=5000`).
 - **Shared `streamable-http` / Multi-Root Sessions:** `PolicyManager` resolves workspace roots per MCP session (`roots/list` cached with `WeakKeyDictionary`) and hot-reloads edits to `config.json` / `policy.json` automatically using `(mtime_ns, size)` signatures—no server restart required.
-- **Per-Account Active Chat Concurrency (`<= 2`):** Each account enforces at most **2 concurrent active chats** (queued automatically beyond 2) with **no global limit across different accounts**, plus `background=True` and `wait_seconds` job handoff (`status`, `collect`, `cancel`).
+- **Per-Account Active Chat Concurrency (`<= 2`):** Each account enforces at most **2 concurrent active chats** (`flowcoord.AsyncKeyedConcurrencyLimiter(2)`, queued automatically beyond 2) with **no global limit across different accounts**, plus `background=True` and `wait_seconds` job handoff (`status`, `collect`, `cancel`).
 
-## Features
+### Development
 
-- **Zero Duplication Shared Runtime:** Built directly over `SiopeBackend` (`AppPaths.resolve()`), sharing accounts, sessions, L1/L2 SQLite caches, and concurrency controls with [SiopeChat][siopechat].
-- **8 Standard MCP Tools with `ToolAnnotations`:**
-  - `siope_auth` — Auto-import from OS default browser cookies, interactive temporary-profile CDP login (`mode="login"` for Windows `v20` encryption), or manual JSON cookie import.
-  - `siope_accounts` — List accounts, fetch parallel model catalogs, save default `model`/`effort` preferences, verify session freshness, rename/enable/disable/delete, or trigger metadata sync.
-  - `siope_ask` — Prompt one provider (`chat_id` continuation or new/temporary chat), fan out across multiple accounts/providers in parallel, run in background (`background=True` / `wait_seconds`), or `edit`/`retry`/`cancel` messages.
-  - `siope_chats` — List chats across accounts, read SQLite-windowed message history (single `chat_id` or parallel `chat_ids` with `tail`, `head`, `from_ordinal`, `to_ordinal`, `roles`, `max_chars_per_message`), or create/rename/branch/move/export/delete chats.
-  - `siope_projects` — List projects (summary without bulky instructions), inspect instructions & attachments, and manage project files.
-  - `siope_search` — Fast SQLite search across chats, messages, projects, artifacts, and sources with flexible `limit`.
-  - `siope_research` — Start, inspect status, pause, cancel, or await Deep Research with MCP progress updates.
-  - `siope_files` — List artifact metadata and links (without dumping inline payloads), download artifacts/attachments, and read bounded text/code previews.
-- **5 Read-Only MCP Resources (Policy-Filtered):** `siope://policy`, `siope://accounts`, `siope://projects/{account_key}`, `siope://chat/{chat_id}/tail`, and `siope://downloads`.
-- **Token-Efficient Standard JSON:** Empty/null field pruning, `fields` projection, `include_thinking=False` / `include_source_snippets=False` defaults, and metadata-only artifact objects.
-
-## Development
-
-```bash
+```sh
 ruff check src tests
 ruff format --check src tests
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
+---
+
 ## Dependencies
 
-- [MCP Python SDK][mcp-repo] — Official `MCPServer` protocol implementation (`stdio` and `streamable-http`)
-- [SiopeChat Backend][siopechat-backend] — Pure-asyncio accounts, SQLite `WAL` persistence, L1/L2 caching, and WebAI orchestration
-- [orjson][orjson-repo] — Fast JSON serialization for compact tool responses
+SiopeChat MCP is built as a clean layered stack:
+
+- **[SiopeChat Backend][siopechat-backend]** — Pure-`asyncio` application services, SQLite `WAL` archive, L1/L2 caching, OS directory layout, and WebAI orchestration
+  - **[WebAI Provider][webai-provider]** — Independent Python clients for ChatGPT, Gemini, Claude, and Grok web sessions, browser cookie extraction, and CDP login flow
+  - **Flow Family** — [FlowCoord][flowcoord] *(concurrency, resilience, scheduling, and resource ownership)*, [FlowEvent][flowevent] *(in-process event delivery)*, and [FlowPipeline][flowpipeline] *(synchronous and asynchronous data/stream pipelines)*
+- **[MCP Python SDK][mcp-repo]** — Official `MCPServer` protocol implementation (`stdio` and `streamable-http`)
+- **[orjson][orjson-repo]** — Fast JSON serialization for compact, token-efficient tool responses
 
 Licensed under GPL-3.0-only. See [LICENSE][license] and [COPYRIGHT][copyright].
 
@@ -209,7 +289,19 @@ Licensed under GPL-3.0-only. See [LICENSE][license] and [COPYRIGHT][copyright].
 [releases]: https://github.com/TahsinCr/siopechat-mcp/releases/latest
 [siopechat]: https://github.com/TahsinCr/siopechat
 [siopechat-backend]: https://github.com/TahsinCr/siopechat-backend
+[webai-provider]: https://github.com/TahsinCr/webai-provider
+[flowcoord]: https://github.com/TahsinCr/python-flowcoord
+[flowevent]: https://github.com/TahsinCr/python-flowevent
+[flowpipeline]: https://github.com/TahsinCr/python-flowpipeline
 [license]: LICENSE
 [copyright]: COPYRIGHT
 [mcp-repo]: https://github.com/modelcontextprotocol/python-sdk
 [orjson-repo]: https://github.com/ijl/orjson
+[features]: #highlights
+[ecosystem]: #the-siopechat-ecosystem
+[install]: #installation
+[quickstart]: #quick-start
+[tools]: #mcp-tools-and-resources
+[policy]: #configuration-and-access-policy
+[architecture]: #architecture-concurrency-and-development
+[dependencies]: #dependencies

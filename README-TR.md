@@ -8,42 +8,100 @@
 
 # SiopeChat MCP
 
-[Depo][repository] · [Değişiklik Günlüğü][changelog] · [Son Sürüm][releases] · [SiopeChat][siopechat] · [GPL-3.0 Lisansı][license]
+[Depo][repository] · [Değişiklikler][changelog] · [Son sürüm][releases] · [SiopeChat][siopechat] · [SiopeChat Backend][siopechat-backend] · [GPL-3.0 Lisansı][license]
 
-[SiopeChat][siopechat] için [SiopeChat Backend][siopechat-backend] (`>=1.3.1,<2`) tabanlı standart ve token verimli **Model Context Protocol (MCP)** sunucusu. Yapay zeka kodlama ajanlarını ve masaüstü istemcilerini (Antigravity, Claude Code, Cursor, Codex, Gemini CLI) doğrudan yerel WebAI hesaplarınıza (ChatGPT, Claude, Gemini, Grok), sohbet geçmişlerinize, projelerinize ve Deep Research iş akışlarınıza bağlar; bunu yaparken ince ayarlı erişim politikaları uygular ve istemci token tüketimini düşük tutar.
+**Antigravity, Claude Code, Cursor, Codex ve Gemini CLI’ı yerel ChatGPT, Gemini, Claude ve Grok web oturumlarınıza doğrudan bağlayın.**
 
-> **Not:** Sağlayıcı web protokolleri önceden haber verilmeden değişebilir. Bu proje bağımsızdır; OpenAI, Anthropic, Google veya xAI ile bağlantılı değildir.
+Kodlama ajanlarınıza mevcut WebAI hesaplarınıza, sohbet geçmişlerinize, projelerinize ve Deep Research akışlarınıza politika denetimli ve doğrudan erişim kazandırın — [SiopeChat][siopechat] ile aynı yerel SQLite arşivini paylaşırken istemcinin token tüketimini en düşük seviyede tutun.
+
+> **Kapsam notu:** SiopeChat MCP, web sohbet oturumları için bağımsız bir Model Context Protocol (MCP) sunucusudur. Mevcut tarayıcı oturumlarınızı kullanır; **resmî geliştirici API anahtarı gerektirmez**. Sağlayıcı web protokolleri önceden haber verilmeksizin değişebilir; bu proje OpenAI, Anthropic, Google veya xAI ile ilişkili değildir.
+
+[Öne Çıkan Özellikler][features] · [SiopeChat Ailesi][ecosystem] · [Kurulum][install] · [Hızlı Başlangıç][quickstart] · [MCP Araçları ve Kaynakları][tools] · [Erişim Politikası][policy] · [Teknik Mimari][architecture] · [Bağımlılıklar][dependencies]
+
+---
+
+## Öne Çıkan Özellikler
+
+### Tekrarsız Ortak Çalışma Zamanı ve Sınırsız Çoklu Hesap
+
+Doğrudan [SiopeChat Backend][siopechat-backend] üzerine kurulu olan `siopechat-mcp`; [SiopeChat][siopechat] terminal çalışma alanıyla birebir aynı `siopechat.sqlite3` veritabanını, tarayıcı oturumlarını, L1/L2 önbelleklerini ve proje kataloğunu paylaşır. Farklı sağlayıcılardan veya aynı sağlayıcıdan dilediğiniz kadar hesabı terminalde bir kez bağlamanız ya da `siope_auth` ile eklemeniz yeterlidir.
+
+### Paralel Çoklu Sağlayıcı Yayılımı (Fan-Out) ve Arka Plan Görevleri
+
+`siope_ask` ile tek bir sağlayıcıya soru sorabilir (`chat_id` devamı veya yeni/geçici sohbet) ya da aynı istemi birden fazla hesap ve sağlayıcıya paralel olarak gönderebilirsiniz. Uzun süren sorgular ve Deep Research işleri arka planda (`background=True`, `wait_seconds`, `status`, `collect`, `cancel`) çalışır; hesap başına en fazla **2 eşzamanlı aktif sohbet** sınırı uygulanırken **farklı hesaplar arasında küresel bir sınır yoktur**.
+
+### Katmanlı Erişim Kontrolü (Fail-Closed Güvenlik)
+
+Varsayılan tercihleri (`config.json`) güvenlik kurallarından (`policy.json`) ayırır; küresel (`~/.siopechat/config/`) ve proje bazlı (`.siopechat/`) iki katmanda çalışır. Hesap, proje veya sohbet bazında `deny`, `read-only`, `ephemeral` veya `read-write` izinleri tanımlayabilirsiniz. Kurallar tek yönlü daraltma ilkesiyle işler — proje dosyaları izinleri yalnızca sıkılaştırabilir, asla genişletemez; hiçbir MCP aracı ayar veya politika dosyalarını değiştiremez.
+
+### Token-Verimli Standart JSON Çıktıları
+
+Kodlama ajanlarının bağlam penceresini yormamak için tasarlanmıştır: boş/null alan temizleme, `fields` projeksiyonu (istenmeyen blokların serileştirilmesini tamamen atlama), varsayılan `include_thinking=False` ve `include_source_snippets=False`, SQLite pencereli geçmiş okuma (`tail`, `head`, `from_ordinal`, `to_ordinal`, `roles`, `max_chars_per_message`) ve satır içi ikili veri dökmeden yalnızca meta veri içeren artifact nesneleri.
+
+---
+
+## SiopeChat Ailesi
+
+SiopeChat MCP, aynı yerel veritabanını, hesap oturumlarını ve proje yapısını paylaşan modüler ekosistemin parçasıdır:
+
+| Bileşen | Rolü | Ne Zaman Kullanılır? |
+| --- | --- | --- |
+| **[SiopeChat][siopechat]** | Bölünmüş panelli Textual terminal çalışma alanı | Günlük çoklu model sohbeti, karşılaştırma, proje yönetimi ve araştırma için |
+| **[SiopeChat Backend][siopechat-backend]** | UI’dan bağımsız, saf `asyncio` Python çekirdek kütüphanesi | Kendi arayüzünü, otomasyonunu veya botunu SiopeChat altyapısıyla geliştirmek için |
+| **[SiopeChat MCP][repository]** *(bu depo)* | Standart, token-verimli Model Context Protocol (MCP) sunucusu | Antigravity, Claude Code, Cursor, Codex veya Gemini CLI gibi kodlama ajanlarına yerel SiopeChat hesaplarınızı, sohbet geçmişinizi, projelerinizi ve Deep Research akışlarınızı bağlamak için |
+
+Üç bileşen de ortak `siopechat.sqlite3` yerel deposunu ve oturum yapılandırmasını kullanır; terminalde bağladığınız bir hesaba MCP sunucusu üzerinden anında erişebilir, MCP üzerinden eklediğiniz hesabı terminalde doğrudan kullanabilirsiniz.
+
+---
 
 ## Kurulum
 
-Python 3.10 veya üzeri gerektirir.
+**Python 3.10+** gerekir.
 
-### `uv` / `pip` (PyPI)
+### PyPI (`uv`, `pipx` veya `pip`) — Linux / macOS / Windows
 
-```bash
+```sh
+# uv ile (önerilen):
 uv tool install siopechat-mcp
-# veya global kurulum yapmadan doğrudan çalıştırmak için:
+
+# veya kurmadan doğrudan çalıştırın:
 uvx siopechat-mcp --help
-# veya pip ile:
-pip install siopechat-mcp
+
+# veya pipx ile:
+pipx install siopechat-mcp
+
+# veya doğrudan pip ile:
+python -m pip install -U siopechat-mcp
 ```
 
-### Homebrew (macOS / Linux)
+### Homebrew (macOS ve Linux)
 
-```bash
+```sh
 brew install TahsinCr/tap/siopechat-mcp
 ```
 
-*(Formül tanımı [`siopechat-mcp.rb`](siopechat-mcp.rb) dosyasındadır; sürüm yayınlandığında tap üzerinden kullanılabilir.)*
+<details>
+<summary><strong>Kaynak koddan kurulum, Windows (Winget / MSI) veya Arch Linux (PKGBUILD)</strong></summary>
 
-### Windows (Winget / Yükleyici) ve Arch Linux (AUR) *(Planlanan)*
+**Kaynak koddan (`uv` ile):**
 
-- **Winget:** Paket şablonu [`winget.yaml`](winget.yaml) dosyasındadır (`winget install TahsinCr.SiopeChatMCP` — sonraki sürümlerde bağımsız Windows yükleyicisi ile birlikte planlanmaktadır).
-- **AUR:** Paketleme şablonu [`PKGBUILD`](PKGBUILD) dosyasındadır (sonraki sürümler için planlanmaktadır).
+```sh
+git clone https://github.com/TahsinCr/siopechat-mcp.git
+cd siopechat-mcp
+uv sync
+uv run siopechat-mcp --help
+```
+
+- **Windows (Winget / `.msi`):** Bildirim ve WiX şablonları [`winget.yaml`](winget.yaml) ve [`siopechat-mcp.wxs`](siopechat-mcp.wxs) dosyalarında tutulmaktadır (`winget install TahsinCr.SiopeChatMCP` — sonraki sürümler için planlanmaktadır).
+- **Arch Linux (AUR):** Paketleme şablonu depo kökündeki [`PKGBUILD`](PKGBUILD) dosyasındadır.
+
+</details>
+
+---
 
 ## Hızlı Başlangıç
 
-### `stdio` (Antigravity / Claude Code / Cursor / Codex)
+### `stdio` (Antigravity / Claude Code / Cursor / Codex / Gemini CLI)
 
 ```json
 {
@@ -56,7 +114,7 @@ brew install TahsinCr/tap/siopechat-mcp
 }
 ```
 
-Katı salt okunur modu veya belirli bir politika modunu/çalışma alanını zorlamak için:
+Katı salt-okunur mod veya belirli bir çalışma alanı / politika modu sabitlemek için:
 
 ```json
 {
@@ -71,7 +129,7 @@ Katı salt okunur modu veya belirli bir politika modunu/çalışma alanını zor
 
 ### `streamable-http`
 
-```bash
+```sh
 siopechat-mcp --transport streamable-http --host 127.0.0.1 --port 8765
 ```
 
@@ -90,43 +148,70 @@ siopechat-mcp policy [--workspace PATH] [--data-dir PATH]
                      [--mode deny|read-only|ephemeral|read-write] [--read-only]
 ```
 
-## Yapılandırma ve Erişim Politikası (`Policy`)
+---
 
-`siopechat-mcp`, **varsayılan ayarları** (`config.json`) ve **güvenlik kurallarını** (`policy.json`) iki katmanda ayırır:
+## MCP Araçları ve Kaynakları
 
-| Katman | Ayar Dosyası (`config`) | Politika Dosyası (`policy`) | Açıklama |
+### 8 Standart MCP Aracı (`ToolAnnotations` Destekli)
+
+| Araç | Yetenekler |
+| --- | --- |
+| **`siope_auth`** | Varsayılan tarayıcı çerezlerinden otomatik aktarım, geçici profille etkileşimli CDP girişi (Windows `v20` şifrelemesi için `mode="login"`) veya manuel JSON çerez ekleme |
+| **`siope_accounts`** | Hesap listeleme, paralel model kataloğu çekme, varsayılan `model`/`effort` tercihlerini kaydetme, oturum tazeliği doğrulama, yeniden adlandırma/etkinleştirme/devre dışı bırakma/silme veya meta veri eşitleme |
+| **`siope_ask`** | Tek sağlayıcıya sorma (`chat_id` devamı veya yeni/geçici sohbet), birden fazla hesap/sağlayıcıya paralel yayılım, arka planda çalıştırma (`background=True` / `wait_seconds`) veya mesaj `edit`/`retry`/`cancel` |
+| **`siope_chats`** | Hesaplar arası sohbet listeleme, SQLite pencereli mesaj geçmişi okuma (tek `chat_id` veya paralel `chat_ids`; `tail`, `head`, `from_ordinal`, `to_ordinal`, `roles`, `max_chars_per_message`) ve sohbet oluşturma/adlandırma/dallandırma/taşıma/dışa aktarma/silme |
+| **`siope_projects`** | Proje listeleme (uzun talimatları dökmeden özet hâlde), talimat/ek dosya inceleme ve proje dosyalarını yönetme |
+| **`siope_search`** | Esnek `limit` ile sohbetlerde, mesajlarda, projelerde, artifact’larda ve kaynaklarda hızlı SQLite araması |
+| **`siope_research`** | MCP ilerleme bildirimleriyle Deep Research başlatma, durum izleme, duraklatma, iptal etme veya tamamlama bekleme |
+| **`siope_files`** | Satır içi gövde dökmeden artifact meta verisi ve bağlantıları listeleme, artifact/ek indirme ve sınırlı metin/kod önizlemesi okuma |
+
+### 5 Salt-Okunur MCP Kaynağı (Politika Filtreli)
+
+- `siope://policy` — Birleştirilmiş etkin erişim politikası ve aktif çalışma alanı tanıları
+- `siope://accounts` — Etkin ve izin verilen hesaplar
+- `siope://projects/{account_key}` — Belirli bir hesap için etkin politika altında görünen projeler
+- `siope://chat/{chat_id}/tail` — İzin verilen sohbetin son mesajları
+- `siope://downloads` — Politikaya göre filtrelenmiş yerel artifact ve dosya indirmeleri
+
+---
+
+## Yapılandırma ve Erişim Politikası
+
+`siopechat-mcp`, **varsayılan tercihleri** (`config.json`) ile **güvenlik kurallarını** (`policy.json`) iki katmanda ayırır:
+
+| Kapsam | Yapılandırma Yolu | Politika Yolu | Notlar |
 | --- | --- | --- | --- |
-| **Global** | `~/.siopechat/config/mcp-config.json` | `~/.siopechat/config/mcp-policy.json` | Tüm projelerde geçerlidir; `siopechat-mcp init --global` ile oluşturulur |
-| **Proje / Yerel** | `<proje>/.siopechat/config.json` | `<proje>/.siopechat/policy.json` | Yalnızca o repo/çalışma alanına özeldir; `siopechat-mcp init` ile oluşturulur |
+| **Küresel (Global)** | `~/.siopechat/config/mcp-config.json` | `~/.siopechat/config/mcp-policy.json` | Tüm projelerde ortak; `siopechat-mcp init --global` ile oluşturulur |
+| **Çalışma Alanı** | `<proje>/.siopechat/config.json` | `<proje>/.siopechat/policy.json` | Depo bazlı geçersiz kılmalar; `siopechat-mcp init` ile oluşturulur |
 
-> **Çalışma alanı keşif sırası:** `--workspace PATH` bayrağı → istemcinin bildirdiği MCP `roots/list` → `cwd` üzerinden yukarı doğru `.siopechat/` araması (`~/.siopechat` dizini özellikle atlanır).
+> **Çalışma alanı bulma sırası:** `--workspace PATH` bayrağı → istemciden gelen MCP `roots/list` → `cwd`’den yukarı doğru `.siopechat/` araması (`~/.siopechat` açıkça atlanır).
 
 ### Erişim Modları
 
 | Mod | Listeleme / Okuma / Arama | `siope_ask(temporary=True)` | Kalıcı Sohbet / Düzenleme / Auth / İndirme |
 | --- | --- | --- | --- |
 | `deny` | Engelli (`policy_denied`) | Engelli | Engelli |
-| `read-only` | İzinli | Engelli | Engelli (`--read-only` bu modu katı uygular) |
+| `read-only` | İzinli | Engelli | Engelli (`--read-only` bunu katı biçimde zorlar) |
 | `ephemeral` | İzinli | İzinli | Engelli |
 | `read-write` | İzinli | İzinli | İzinli |
 
-*(Not: Filtreleme erişim modlarından bağımsızdır—`default` ister `read-write`, ister `ephemeral` veya `read-only` olsun, `"deny"` verilen hesap, proje veya sohbetler listeleme, arama ve kaynak çıktılarından her zaman gizlenir.)*
+*(Görünürlük filtrelemesi modlardan bağımsızdır — `"deny"` olarak işaretlenen herhangi bir hesap, proje veya sohbet; `default` değeri `read-write`, `ephemeral` veya `read-only` olsa bile listeleme, arama ve kaynak çıktılarından tamamen gizlenir.)*
 
-### Güvenlik İlkeleri
+### Güvenlik Değişmezleri
 
-1. **Monotonik Kısıtlama (Yetki Yükseltme Yok):** Efektif izin `min(cli_cap, global_policy, local_policy)` şeklinde hesaplanır. Yerel `<proje>/.siopechat/policy.json` erişimi daha da daraltabilir (ör. `"default": "read-only"` yapıp tek bir `project_id`'ye yazma açabilir), ancak global sınırı veya `--read-only` bayrağını **asla gevşetemez**.
-2. **Kapsam Önceliği:** Her katman içinde `chat_id` → `project_id` → `account_key` → `default`. Dış kapsamdaki (`account_key` veya `project_id`) açık bir `"deny"` kuralı iç kapsam tarafından aşılamaz.
-3. **Hata Durumunda Güvenli Kapanma (Fail-Closed) ve AI Koruması:** Bozuk JSON veya geçersiz mod adı durumunda politika otomatik `"deny"` moduna kilitlenir ve `siope://policy` içinde `error` alanı döner. Hiçbir MCP aracı ayar/politika dosyalarını değiştiremez.
-4. **Yalnızca Global `data_dir`:** Yerel `.siopechat/config.json` dosyası `default_account`, `default_provider`, `default_model`, `default_effort`, `tool_timeout` ve `include_thinking` alanlarını ezebilir; güvenlik gereği `data_dir` yalnızca global `mcp-config.json` içinden okunur.
+1. **Tek Yönlü Daraltma (Yetki Yükseltilemez):** Etkin izin `min(cli_cap, global_policy, local_policy)` olarak hesaplanır. Yerel `<proje>/.siopechat/policy.json` erişimi daha da kısıtlayabilir (ör. `"default": "read-only"` yapıp tek bir `project_id`’ye izin vermek), ancak küresel veya `--read-only` sınırlarını **asla** gevşetemez.
+2. **Kapsam Önceliği:** Her katman içinde `chat_id` → `project_id` → `account_key` → `default` sırası izlenir. Üst kapsamdaki (`account_key` veya `project_id`) açık bir `"deny"` kuralı alt kapsamla aşılamaz.
+3. **Fail-Closed ve Yapay Zekâ Tarafından Değiştirilemez:** Bozuk JSON veya geçersiz mod adları güvenli biçimde `"deny"` olarak kapanır ve `siope://policy` içinde `error` alanı bildirir. Hiçbir MCP aracı ayar veya politika dosyalarına yazamaz.
+4. **Yalnızca Küresel `data_dir`:** Yerel `config.json` dosyası `default_account`, `default_provider`, `default_model`, `default_effort`, `tool_timeout` ve `include_thinking` değerlerini geçersiz kılabilir; `data_dir` yalnızca küresel `mcp-config.json` içinden okunur.
 
-### Örnek Proje Dosyaları
+### Örnek Çalışma Alanı Dosyaları
 
 `.siopechat/config.json`:
 
 ```json
 {
   "default_account": "chatgpt:work",
-  "default_model": "gpt-5",
+  "default_model": "gpt-6-2-thinking",
   "default_effort": "high",
   "tool_timeout": 120,
   "include_thinking": false
@@ -150,48 +235,43 @@ siopechat-mcp policy [--workspace PATH] [--data-dir PATH]
 }
 ```
 
-Birleştirilmiş aktif politikayı ve varsayılanları istediğiniz zaman inceleyin:
+Birleştirilmiş etkin politikayı ve varsayılanları istediğiniz zaman inceleyin:
 
-```bash
-siopechat-mcp policy --workspace /yol/proje
+```sh
+siopechat-mcp policy --workspace /proje/yolu
 ```
 
-## Çoklu Proje ve Çoklu AI Eşzamanlılığı
+---
 
-- **Birden Fazla `stdio` Süreci (Farklı IDE Pencereleri / Ajanlar):** Her ajan kendi çalışma alanındaki `.siopechat/` ayar ve politikasıyla ayrı süreç olarak çalışır; ortak `~/.siopechat/data/siopechat.sqlite3` veritabanını SQLite `WAL` (`busy_timeout=5000`) üzerinden güvenle paylaşır.
-- **Paylaşılan `streamable-http` / Çoklu-Root Oturumları:** `PolicyManager` her MCP oturumu için çalışma alanını `roots/list` üzerinden çözümler (`WeakKeyDictionary` ile önbellekler) ve `config.json` / `policy.json` değişikliklerini `(mtime_ns, size)` imzasıyla sunucuyu yeniden başlatmadan anında uygular (**hot-reload**).
-- **Hesap Başına Aktif Sohbet Limiti (`<= 2`):** Her hesap aynı anda en fazla **2 aktif sohbeti** destekler (2'nin üzeri otomatik sıraya alınır); **farklı hesaplar arasında genel sınır yoktur**. Uzun işlemler için `background=True` ve `wait_seconds` (`status`, `collect`, `cancel`) desteklenir.
+## Teknik Mimari, Eşzamanlılık ve Geliştirme
 
-## Özellikler
+### Çoklu Proje ve Çoklu Ajan Eşzamanlılığı
 
-- **Tekrarsız Ortak Çalışma Zamanı:** Doğrudan `SiopeBackend` (`AppPaths.resolve()`) üzerinde çalışır; hesapları, oturumları, L1/L2 SQLite önbelleklerini ve eşzamanlılık kontrollerini [SiopeChat][siopechat] ile paylaşır.
-- **`ToolAnnotations` Destekli 8 Standart MCP Aracı:**
-  - `siope_auth` — İşletim sisteminin varsayılan tarayıcısından otomatik çerez içe aktarma, etkileşimli geçici profil CDP girişi (Windows `v20` şifrelemesi için `mode="login"`) veya manuel JSON çerez içe aktarma.
-  - `siope_accounts` — Hesapları listeleme, paralel model kataloglarını çekme, varsayılan `model`/`effort` tercihlerini kaydetme, oturum tazeliğini doğrulama, yeniden adlandırma/etkinleştirme/devre dışı bırakma/silme veya metadata senkronizasyonu tetikleme.
-  - `siope_ask` — Tek bir sağlayıcıya (`chat_id` devamı veya yeni/geçici sohbet) sorma, birden fazla hesap/sağlayıcıya paralel fan-out, arka planda çalıştırma (`background=True` / `wait_seconds`) ve mesaj `edit`/`retry`/`cancel` işlemleri.
-  - `siope_chats` — Hesaplar arası sohbet listeleme, SQLite pencerelemeli mesaj geçmişi okuma (tek `chat_id` veya paralel `chat_ids` ile `tail`, `head`, `from_ordinal`, `to_ordinal`, `roles`, `max_chars_per_message`) veya sohbet oluşturma/yeniden adlandırma/dallandırma/taşıma/dışa aktarma/silme.
-  - `siope_projects` — Projeleri listeleme (hacimli talimatlar olmadan özet), talimat ve ekleri inceleme ve proje dosyalarını yönetme.
-  - `siope_search` — Esnek `limit` ile sohbetler, mesajlar, projeler, artifact'lar ve kaynaklar üzerinde hızlı SQLite araması.
-  - `siope_research` — MCP ilerleme bildirimleriyle Deep Research başlatma, durum sorgulama, duraklatma, iptal etme veya bekleme.
-  - `siope_files` — Artifact metadata ve bağlantılarını listeleme (satır içi gövdeyi dökmeden), artifact/ek indirme ve sınırlı metin/kod önizleme.
-- **5 Salt Okunur MCP Kaynağı (Politika Filtreli):** `siope://policy`, `siope://accounts`, `siope://projects/{account_key}`, `siope://chat/{chat_id}/tail` ve `siope://downloads`.
-- **Token Verimli Standart JSON:** Boş/null alan budama, `fields` alan seçimi, varsayılan `include_thinking=False` / `include_source_snippets=False` ve yalnızca metadata dönen artifact nesneleri.
+- **Birden Fazla `stdio` Süreci (Ayrı IDE Pencereleri / Ajanlar):** Her ajan kendi çalışma alanındaki `.siopechat/` ayar ve politikasıyla ayrı bir `siopechat-mcp` süreci başlatırken `~/.siopechat/data/siopechat.sqlite3` veritabanını SQLite `WAL` (`busy_timeout=5000`) üzerinden güvenle paylaşır.
+- **Paylaşımlı `streamable-http` / Çoklu Kök Oturumları:** `PolicyManager`, her MCP oturumu için çalışma alanı köklerini çözer (`WeakKeyDictionary` ile `roots/list` önbelleği) ve `config.json` / `policy.json` değişikliklerini `(mtime_ns, size)` imzasıyla sunucuyu yeniden başlatmadan sıcak yükler.
+- **Hesap Başına Aktif Sohbet Eşzamanlılığı (`<= 2`):** Her hesap en fazla **2 eşzamanlı aktif sohbet** (`flowcoord.AsyncKeyedConcurrencyLimiter(2)`, 2’nin üzeri otomatik sıraya alınır) uygular; **farklı hesaplar arasında küresel sınır yoktur**. Uzun işlemler `background=True` ve `wait_seconds` ile (`status`, `collect`, `cancel`) devredilebilir.
 
-## Geliştirme
+### Geliştirme
 
-```bash
+```sh
 ruff check src tests
 ruff format --check src tests
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
+---
+
 ## Bağımlılıklar
 
-- [MCP Python SDK][mcp-repo] — Resmi `MCPServer` protokol uygulaması (`stdio` ve `streamable-http`)
-- [SiopeChat Backend][siopechat-backend] — Saf asenkron hesap yönetimi, SQLite `WAL` kalıcılığı, L1/L2 önbellekleme ve WebAI orkestrasyonu
-- [orjson][orjson-repo] — Kompakt araç yanıtları için hızlı JSON serileştirme
+SiopeChat MCP katmanlı bir mimariyle geliştirilmiştir:
 
-GPL-3.0-only lisansı altında lisanslanmıştır. Ayrıntılar için [LICENSE][license] ve [COPYRIGHT][copyright] dosyalarına bakın.
+- **[SiopeChat Backend][siopechat-backend]** — Saf `asyncio` uygulama servisleri, SQLite `WAL` arşivi, L1/L2 önbellekleme, işletim sistemi dizin yönetimi ve WebAI orkestrasyonu
+  - **[WebAI Provider][webai-provider]** — ChatGPT, Gemini, Claude ve Grok web oturumları için bağımsız Python istemcileri, tarayıcı çerez ve CDP oturum aktarımı
+  - **Flow Ailesi** — [FlowCoord][flowcoord] *(eşzamanlılık, dayanıklılık, zamanlama ve kaynak sahipliği)*, [FlowEvent][flowevent] *(süreç içi olay dağıtımı)* ve [FlowPipeline][flowpipeline] *(senkron/asenkron veri ve akış boru hatları)*
+- **[MCP Python SDK][mcp-repo]** — Resmî `MCPServer` protokol uygulaması (`stdio` ve `streamable-http`)
+- **[orjson][orjson-repo]** — Kompakt ve token-verimli araç yanıtları için yüksek hızlı JSON serileştirme
+
+GPL-3.0-only lisansı altında yayımlanmıştır. Ayrıntılar için [LICENSE][license] ve [COPYRIGHT][copyright] dosyalarına bakın.
 
 [ci-shield]: https://img.shields.io/github/actions/workflow/status/TahsinCr/siopechat-mcp/ci.yml?branch=main&event=push&label=CI&style=for-the-badge&logo=github&logoColor=white
 [pypi-shield]: https://img.shields.io/pypi/v/siopechat-mcp?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white
@@ -209,7 +289,19 @@ GPL-3.0-only lisansı altında lisanslanmıştır. Ayrıntılar için [LICENSE][
 [releases]: https://github.com/TahsinCr/siopechat-mcp/releases/latest
 [siopechat]: https://github.com/TahsinCr/siopechat
 [siopechat-backend]: https://github.com/TahsinCr/siopechat-backend
+[webai-provider]: https://github.com/TahsinCr/webai-provider
+[flowcoord]: https://github.com/TahsinCr/python-flowcoord
+[flowevent]: https://github.com/TahsinCr/python-flowevent
+[flowpipeline]: https://github.com/TahsinCr/python-flowpipeline
 [license]: LICENSE
 [copyright]: COPYRIGHT
 [mcp-repo]: https://github.com/modelcontextprotocol/python-sdk
 [orjson-repo]: https://github.com/ijl/orjson
+[features]: #öne-çıkan-özellikler
+[ecosystem]: #siopechat-ailesi
+[install]: #kurulum
+[quickstart]: #hızlı-başlangıç
+[tools]: #mcp-araçları-ve-kaynakları
+[policy]: #yapılandırma-ve-erişim-politikası
+[architecture]: #teknik-mimari-eşzamanlılık-ve-geliştirme
+[dependencies]: #bağımlılıklar

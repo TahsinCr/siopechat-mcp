@@ -7,8 +7,13 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- Add `.github/FUNDING.yml` and `Sponsor` README badges linking to GitHub Sponsors.
+
 ### Changed
 
+- Restructure `README.md`, `README-TR.md`, and `README-RU.md` to match SiopeChat's product-first layout, including the SiopeChat ecosystem overview, layered `WebAI Provider` and `Flow` family dependencies, and updated model/policy examples.
 - Shorten MCP initialization instructions and chat tool descriptions. Message reads with `fields` skip serialization of excluded blocks, including parts, sources, and attachments. Set `siope_ask(include_thinking=false)` to suppress reasoning text even when the workspace enables it by default.
 - Avoid duplicate chat reads in a batch and retain completed jobs in completion order without scanning all active jobs.
 

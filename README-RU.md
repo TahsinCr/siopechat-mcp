@@ -8,42 +8,100 @@
 
 # SiopeChat MCP
 
-[Репозиторий][repository] · [Журнал изменений][changelog] · [Последний релиз][releases] · [SiopeChat][siopechat] · [Лицензия GPL-3.0][license]
+[Репозиторий][repository] · [Список изменений][changelog] · [Последний релиз][releases] · [SiopeChat][siopechat] · [SiopeChat Backend][siopechat-backend] · [Лицензия GPL-3.0][license]
 
-Стандартный и экономичный по токенам сервер **Model Context Protocol (MCP)** для [SiopeChat][siopechat] на базе [SiopeChat Backend][siopechat-backend] (`>=1.3.1,<2`). Подключает ИИ-агентов и десктопные клиенты (Antigravity, Claude Code, Cursor, Codex, Gemini CLI) напрямую к локальным веб-аккаунтам WebAI (ChatGPT, Claude, Gemini, Grok), истории чатов, проектам и сценариям Deep Research с гранулярным контролем доступа и минимальным расходом токенов.
+**Подключите Antigravity, Claude Code, Cursor, Codex и Gemini CLI напрямую к вашим локальным веб-сессиям ChatGPT, Gemini, Claude и Grok.**
 
-> **Примечание:** Веб-протоколы провайдеров могут измениться без уведомления. Проект является независимым и не аффилирован с OpenAI, Anthropic, Google или xAI.
+Предоставьте агентным средам прямой, защищённый политиками доступ к вашим существующим WebAI-аккаунтам, истории чатов, проектам и Deep Research — с общим локальным архивом SQLite из [SiopeChat][siopechat] и минимальным расходом токенов на стороне клиента.
+
+> **О границах применения:** SiopeChat MCP — независимый сервер Model Context Protocol (MCP) для веб-чатов. Он использует ваши текущие сессии браузера и **не требует официальных API-ключей для разработчиков**. Веб-протоколы провайдеров могут изменяться без предупреждения; проект не связан с OpenAI, Anthropic, Google или xAI.
+
+[Ключевые возможности][features] · [Экосистема SiopeChat][ecosystem] · [Установка][install] · [Быстрый старт][quickstart] · [Инструменты и ресурсы MCP][tools] · [Политика доступа][policy] · [Архитектура и конкурентность][architecture] · [Зависимости][dependencies]
+
+---
+
+## Ключевые возможности
+
+### Единая среда выполнения без дублирования и сколько угодно аккаунтов
+
+Построенный напрямую поверх [SiopeChat Backend][siopechat-backend], `siopechat-mcp` использует ту же базу `siopechat.sqlite3`, те же браузерные сессии, L1/L2-кеши и каталог проектов, что и терминальное приложение [SiopeChat][siopechat]. Подключайте сколько угодно аккаунтов — разных провайдеров или несколько аккаунтов одного провайдера — один раз в терминале или напрямую через `siope_auth`.
+
+### Параллельный fan-out по провайдерам и фоновые задачи
+
+Обращайтесь к одному провайдеру (продолжение по `chat_id` или новый/временный чат) либо рассылайте один запрос сразу по нескольким аккаунтам и провайдерам параллельно с помощью `siope_ask`. Длительные запросы и Deep Research выполняются в фоне (`background=True`, `wait_seconds`, `status`, `collect`, `cancel`) с лимитом **до 2 одновременных активных чатов на аккаунт** и **без глобального ограничения между разными аккаунтами**.
+
+### Строгий многослойный контроль доступа (Fail-Closed)
+
+Параметры по умолчанию (`config.json`) отделены от правил безопасности (`policy.json`) на двух уровнях: глобальном (`~/.siopechat/config/`) и проектном (`.siopechat/`). Задавайте режимы `deny`, `read-only`, `ephemeral` или `read-write` на уровне аккаунта, проекта или чата с монотонным сужением прав — локальные файлы проекта могут только ужесточить доступ, но никогда не ослабить его, а ни один инструмент MCP не может изменять файлы конфигурации или политики.
+
+### Экономичный стандартный JSON
+
+Создан для бережного расхода контекстного окна агентов: удаление пустых и `null`-полей, проекция `fields` (пропуск сериализации исключённых блоков), значения по умолчанию `include_thinking=False` и `include_source_snippets=False`, оконное чтение истории из SQLite (`tail`, `head`, `from_ordinal`, `to_ordinal`, `roles`, `max_chars_per_message`) и метаданные артефактов без выгрузки бинарного содержимого.
+
+---
+
+## Экосистема SiopeChat
+
+SiopeChat MCP входит в модульную линейку инструментов с общей локальной базой данных, сессиями аккаунтов и структурой проектов:
+
+| Компонент | Роль | Когда использовать |
+| --- | --- | --- |
+| **[SiopeChat][siopechat]** | Терминальное рабочее пространство на Textual с разделением панелей | Для ежедневной работы с моделями, сравнения ответов, ведения проектов и исследований |
+| **[SiopeChat Backend][siopechat-backend]** | Независимое от интерфейса `asyncio`-ядро на Python | Для создания собственных интерфейсов, скриптов автоматизации или ботов на базе SiopeChat |
+| **[SiopeChat MCP][repository]** *(этот репозиторий)* | Стандартный, экономичный по токенам сервер Model Context Protocol (MCP) | Для подключения агентных сред (Antigravity, Claude Code, Cursor, Codex, Gemini CLI) напрямую к вашим локальным аккаунтам SiopeChat, истории чатов, проектам и Deep Research |
+
+Все три компонента используют общую базу `siopechat.sqlite3` и единую конфигурацию сессий: аккаунт, подключённый в терминале, сразу доступен через MCP-сервер, и наоборот.
+
+---
 
 ## Установка
 
-Требуется Python 3.10 или новее.
+Требуется **Python 3.10+**.
 
-### `uv` / `pip` (PyPI)
+### PyPI (`uv`, `pipx` или `pip`) — Linux / macOS / Windows
 
-```bash
+```sh
+# через uv (рекомендуется):
 uv tool install siopechat-mcp
+
 # или запуск без глобальной установки:
 uvx siopechat-mcp --help
-# или через pip:
-pip install siopechat-mcp
+
+# или через pipx:
+pipx install siopechat-mcp
+
+# или напрямую через pip:
+python -m pip install -U siopechat-mcp
 ```
 
-### Homebrew (macOS / Linux)
+### Homebrew (macOS и Linux)
 
-```bash
+```sh
 brew install TahsinCr/tap/siopechat-mcp
 ```
 
-*(Формула находится в [`siopechat-mcp.rb`](siopechat-mcp.rb); будет доступна в tap после публикации релиза.)*
+<details>
+<summary><strong>Установка из исходников, Windows (Winget / MSI) или Arch Linux (PKGBUILD)</strong></summary>
 
-### Windows (Winget / Установщик) и Arch Linux (AUR) *(Планируется)*
+**Из исходного кода (через `uv`):**
 
-- **Winget:** Шаблон манифеста находится в [`winget.yaml`](winget.yaml) (`winget install TahsinCr.SiopeChatMCP` — планируется в будущих релизах вместе с отдельным установщиком Windows).
-- **AUR:** Шаблон пакета находится в [`PKGBUILD`](PKGBUILD) (планируется в будущих релизах).
+```sh
+git clone https://github.com/TahsinCr/siopechat-mcp.git
+cd siopechat-mcp
+uv sync
+uv run siopechat-mcp --help
+```
+
+- **Windows (Winget / `.msi`):** Шаблоны манифеста и WiX находятся в [`winget.yaml`](winget.yaml) и [`siopechat-mcp.wxs`](siopechat-mcp.wxs) (`winget install TahsinCr.SiopeChatMCP` — запланировано для ближайших релизов).
+- **Arch Linux (AUR):** Шаблон сборки доступен в [`PKGBUILD`](PKGBUILD).
+
+</details>
+
+---
 
 ## Быстрый старт
 
-### `stdio` (Antigravity / Claude Code / Cursor / Codex)
+### `stdio` (Antigravity / Claude Code / Cursor / Codex / Gemini CLI)
 
 ```json
 {
@@ -56,7 +114,7 @@ brew install TahsinCr/tap/siopechat-mcp
 }
 ```
 
-Для строгого режима «только чтение» или принудительного ограничения режима:
+Для строгого режима «только чтение» или фиксации режима/рабочей области:
 
 ```json
 {
@@ -71,11 +129,11 @@ brew install TahsinCr/tap/siopechat-mcp
 
 ### `streamable-http`
 
-```bash
+```sh
 siopechat-mcp --transport streamable-http --host 127.0.0.1 --port 8765
 ```
 
-### Параметры CLI
+### Справка по CLI
 
 ```text
 siopechat-mcp [--transport stdio|streamable-http] [--host 127.0.0.1] [--port 8765]
@@ -90,43 +148,70 @@ siopechat-mcp policy [--workspace PATH] [--data-dir PATH]
                      [--mode deny|read-only|ephemeral|read-write] [--read-only]
 ```
 
-## Конфигурация и политика доступа (`Policy`)
+---
 
-`siopechat-mcp` разделяет **настройки по умолчанию** (`config.json`) и **правила безопасности** (`policy.json`) на два уровня:
+## Инструменты и ресурсы MCP
 
-| Уровень | Файл конфигурации (`config`) | Файл политики (`policy`) | Примечание |
+### 8 стандартных инструментов MCP (с `ToolAnnotations`)
+
+| Инструмент | Возможности |
+| --- | --- |
+| **`siope_auth`** | Автоимпорт cookie из браузера по умолчанию, интерактивный вход через временный профиль CDP (`mode="login"` для шифрования `v20` в Windows) или ручной импорт JSON-файла cookie |
+| **`siope_accounts`** | Список аккаунтов, параллельная загрузка каталогов моделей, сохранение `model`/`effort` по умолчанию, проверка свежести сессии, переименование/включение/отключение/удаление и синхронизация метаданных |
+| **`siope_ask`** | Запрос к одному провайдеру (продолжение `chat_id` или новый/временный чат), параллельный fan-out по нескольким аккаунтам/провайдерам, фоновый запуск (`background=True` / `wait_seconds`) и действия `edit`/`retry`/`cancel` |
+| **`siope_chats`** | Список чатов по аккаунтам, оконное чтение истории из SQLite (один `chat_id` или пакетный `chat_ids` с `tail`, `head`, `from_ordinal`, `to_ordinal`, `roles`, `max_chars_per_message`), создание/переименование/ветвление/перенос/экспорт/удаление |
+| **`siope_projects`** | Компактный список проектов (без громоздких инструкций), просмотр инструкций и вложений, управление файлами проекта |
+| **`siope_search`** | Быстрый поиск в SQLite по чатам, сообщениям, проектам, артефактам и источникам с гибким `limit` |
+| **`siope_research`** | Запуск, проверка статуса, пауза, отмена и ожидание Deep Research с обновлениями прогресса MCP |
+| **`siope_files`** | Список метаданных и ссылок артефактов (без выгрузки содержимого), скачивание артефактов/вложений и ограниченное предпросмотр-чтение текста и кода |
+
+### 5 ресурсов MCP «только для чтения» (с фильтрацией по политике)
+
+- `siope://policy` — Итоговая эффективная политика доступа и диагностика активной рабочей области
+- `siope://accounts` — Включённые и разрешённые аккаунты
+- `siope://projects/{account_key}` — Проекты аккаунта, видимые в рамках текущей политики
+- `siope://chat/{chat_id}/tail` — Последние сообщения разрешённого чата
+- `siope://downloads` — Локально загруженные артефакты и вложения с учётом политики
+
+---
+
+## Конфигурация и политика доступа
+
+`siopechat-mcp` разделяет **параметры по умолчанию** (`config.json`) и **правила безопасности** (`policy.json`) на двух уровнях:
+
+| Уровень | Путь к конфигурации | Путь к политике | Примечания |
 | --- | --- | --- | --- |
 | **Глобальный** | `~/.siopechat/config/mcp-config.json` | `~/.siopechat/config/mcp-policy.json` | Общий для всех проектов; создаётся через `siopechat-mcp init --global` |
-| **Локальный проект** | `<проект>/.siopechat/config.json` | `<проект>/.siopechat/policy.json` | Переопределения для конкретного репозитория; создаётся через `siopechat-mcp init` |
+| **Рабочая область** | `<проект>/.siopechat/config.json` | `<проект>/.siopechat/policy.json` | Переопределения для репозитория; создаётся через `siopechat-mcp init` |
 
-> **Порядок поиска рабочей области:** флаг `--workspace PATH` → MCP `roots/list` от клиента → подъём вверх от `cwd` в поисках `.siopechat/` (каталог `~/.siopechat` исключается).
+> **Порядок определения рабочей области:** флаг `--workspace PATH` → список `roots/list` от MCP-клиента → подъём вверх от `cwd` в поисках `.siopechat/` (`~/.siopechat` явно пропускается).
 
 ### Режимы доступа
 
-| Режим | Список / Чтение / Поиск | `siope_ask(temporary=True)` | Постоянные чаты / Правка / Auth / Загрузки |
+| Режим | Список / Чтение / Поиск | `siope_ask(temporary=True)` | Постоянный чат / Редактирование / Auth / Загрузки |
 | --- | --- | --- | --- |
 | `deny` | Запрещено (`policy_denied`) | Запрещено | Запрещено |
 | `read-only` | Разрешено | Запрещено | Запрещено (`--read-only` применяет строго) |
 | `ephemeral` | Разрешено | Разрешено | Запрещено |
 | `read-write` | Разрешено | Разрешено | Разрешено |
 
-*(Примечание: фильтрация не зависит от режима доступа — любые аккаунты, проекты или чаты со значением `"deny"` всегда скрываются из списков, поиска и ресурсов, даже если `default` установлен в `read-write`, `ephemeral` или `read-only`.)*
+*(Фильтрация видимости ортогональна режимам: любой аккаунт, проект или чат с правилом `"deny"` всегда скрывается из списков, поиска и ресурсов, даже если `default` равен `read-write`, `ephemeral` или `read-only`.)*
 
-### Гарантии безопасности
+### Инварианты безопасности
 
-1. **Монотонное ограничение (без эскалации прав):** Итоговое право вычисляется как `min(cli_cap, global_policy, local_policy)`. Локальный `<проект>/.siopechat/policy.json` может сузить права (например, задать `"default": "read-only"` и разрешить один `project_id`), но **никогда** не может ослабить глобальные ограничения или `--read-only`.
-2. **Приоритет областей:** `chat_id` → `project_id` → `account_key` → `default`. Явный `"deny"` на внешнем уровне (`account_key` или `project_id`) нельзя обойти на внутреннем уровне.
-3. **Fail-Closed и защита от записи ИИ:** Повреждённый JSON или неверное имя режима автоматически переводят политику в `"deny"` и выводят `error` в `siope://policy`. Ни один MCP-инструмент не может изменять файлы конфигурации или политики.
-4. **Глобальный `data_dir`:** Локальный `.siopechat/config.json` может переопределять `default_account`, `default_provider`, `default_model`, `default_effort`, `tool_timeout` и `include_thinking`, тогда как `data_dir` читается только из глобального `mcp-config.json`.
+1. **Монотонное ограничение (без повышения прав):** Итоговое разрешение вычисляется как `min(cli_cap, global_policy, local_policy)`. Локальный `<проект>/.siopechat/policy.json` может дополнительно сузить доступ (например, задать `"default": "read-only"` и разрешить один `project_id`), но **никогда** не ослабляет глобальные ограничения или `--read-only`.
+2. **Приоритет областей:** Внутри каждого уровня действует порядок `chat_id` → `project_id` → `account_key` → `default`. Явный `"deny"` на внешнем уровне (`account_key` или `project_id`) нельзя обойти на внутреннем.
+3. **Fail-Closed и защита от записи ИИ:** Повреждённый JSON или неверное имя режима безопасно закрывают доступ (`"deny"`) и выводят поле `error` в `siope://policy`. Ни один инструмент MCP не может изменять файлы конфигурации или политики.
+4. **Только глобальный `data_dir`:** Локальный `config.json` может переопределять `default_account`, `default_provider`, `default_model`, `default_effort`, `tool_timeout` и `include_thinking`, тогда как `data_dir` принимается только из глобального `mcp-config.json`.
 
-### Пример файлов проекта
+### Пример файлов рабочей области
 
 `.siopechat/config.json`:
 
 ```json
 {
   "default_account": "chatgpt:work",
-  "default_model": "gpt-5",
+  "default_model": "gpt-6-2-thinking",
   "default_effort": "high",
   "tool_timeout": 120,
   "include_thinking": false
@@ -150,48 +235,43 @@ siopechat-mcp policy [--workspace PATH] [--data-dir PATH]
 }
 ```
 
-Проверить итоговую объединённую политику можно в любой момент:
+Проверить итоговую объединённую политику и значения по умолчанию можно в любой момент:
 
-```bash
-siopechat-mcp policy --workspace /path/to/project
+```sh
+siopechat-mcp policy --workspace /путь/к/проекту
 ```
 
-## Несколько проектов и параллельная работа ИИ
+---
 
-- **Несколько процессов `stdio` (разные окна IDE / агенты):** Каждый агент запускает отдельный процесс `siopechat-mcp` со своей конфигурацией `.siopechat/` и безопасно разделяет общую БД `~/.siopechat/data/siopechat.sqlite3` через SQLite `WAL` (`busy_timeout=5000`).
-- **Общий `streamable-http` / Multi-Root сессии:** `PolicyManager` определяет рабочую область для каждой MCP-сессии (`roots/list` кэшируется в `WeakKeyDictionary`) и автоматически применяет изменения `config.json` / `policy.json` по `(mtime_ns, size)` без перезапуска сервера.
-- **Лимит активных чатов на аккаунт (`<= 2`):** На каждый аккаунт допускается не более **2 одновременных активных чатов** (свыше 2 автоматически ставятся в очередь), без глобального лимита между разными аккаунтами, с поддержкой `background=True` и `wait_seconds` (`status`, `collect`, `cancel`).
+## Техническая архитектура, конкурентность и разработка
 
-## Возможности
+### Конкурентная работа нескольких проектов и ИИ-агентов
 
-- **Общая среда выполнения без дублирования:** Работает напрямую поверх `SiopeBackend` (`AppPaths.resolve()`), разделяя аккаунты, сессии, кэши L1/L2 SQLite и управление параллелизмом с [SiopeChat][siopechat].
-- **8 стандартных MCP-инструментов с `ToolAnnotations`:**
-  - `siope_auth` — Автоимпорт cookies из браузера по умолчанию в ОС, интерактивный вход через CDP с временным профилем (`mode="login"` для шифрования Windows `v20`) или ручной импорт JSON-cookies.
-  - `siope_accounts` — Список аккаунтов, параллельная загрузка каталогов моделей, сохранение `default_model`/`default_effort`, проверка сессии, переименование/включение/отключение/удаление и синхронизация метаданных.
-  - `siope_ask` — Запрос к одному провайдеру (продолжение `chat_id` или новый/временный чат), параллельный опрос нескольких целей, фоновые задачи (`background=True` / `wait_seconds`) и `edit`/`retry`/`cancel`.
-  - `siope_chats` — Список чатов по аккаунтам, чтение истории сообщений через окно SQLite (один `chat_id` или пакетный `chat_ids` с `tail`, `head`, `from_ordinal`, `to_ordinal`, `roles`, `max_chars_per_message`), а также создание/переименование/ветвление/перемещение/экспорт/удаление.
-  - `siope_projects` — Список проектов (краткая сводка без громоздких инструкций), просмотр инструкций и вложений, управление файлами проекта.
-  - `siope_search` — Быстрый поиск в SQLite по чатам, сообщениям, проектам, артефактам и источникам с гибким параметром `limit`.
-  - `siope_research` — Запуск, проверка статуса, пауза, отмена или ожидание Deep Research с отправкой прогресса MCP.
-  - `siope_files` — Список метаданных и ссылок на артефакты (без вывода содержимого целиком), скачивание артефактов/вложений и ограниченный предпросмотр текста/кода.
-- **5 MCP-ресурсов только для чтения (с фильтрацией политикой):** `siope://policy`, `siope://accounts`, `siope://projects/{account_key}`, `siope://chat/{chat_id}/tail` и `siope://downloads`.
-- **Экономичный стандартный JSON:** Удаление пустых/null-полей, проекция `fields`, значения по умолчанию `include_thinking=False` / `include_source_snippets=False` и объекты артефактов только с метаданными.
+- **Несколько процессов `stdio` (разные окна IDE / агенты):** Каждый агент запускает собственный процесс `siopechat-mcp` с политикой своей рабочей области `.siopechat/`, безопасно разделяя `~/.siopechat/data/siopechat.sqlite3` через SQLite `WAL` (`busy_timeout=5000`).
+- **Общий `streamable-http` / мультикорневые сессии:** `PolicyManager` определяет корни рабочей области для каждой MCP-сессии (`roots/list` кешируется в `WeakKeyDictionary`) и автоматически подхватывает правки `config.json` / `policy.json` по сигнатуре `(mtime_ns, size)` без перезапуска сервера.
+- **Ограничение активных чатов на аккаунт (`<= 2`):** Для каждого аккаунта действует лимит **не более 2 одновременных активных чатов** (`flowcoord.AsyncKeyedConcurrencyLimiter(2)`, остальные автоматически ставятся в очередь) при **отсутствии глобального лимита между разными аккаунтами**, плюс передача фоновых задач через `background=True` и `wait_seconds` (`status`, `collect`, `cancel`).
 
-## Разработка
+### Разработка
 
-```bash
+```sh
 ruff check src tests
 ruff format --check src tests
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
+---
+
 ## Зависимости
 
-- [MCP Python SDK][mcp-repo] — Официальная реализация протокола `MCPServer` (`stdio` и `streamable-http`)
-- [SiopeChat Backend][siopechat-backend] — Чистое асинхронное управление аккаунтами, хранение в SQLite `WAL`, кэширование L1/L2 и оркестрация WebAI
-- [orjson][orjson-repo] — Быстрая сериализация JSON для компактных ответов инструментов
+SiopeChat MCP построен на чёткой многослойной архитектуре:
 
-Лицензировано под GPL-3.0-only. См. [LICENSE][license] и [COPYRIGHT][copyright].
+- **[SiopeChat Backend][siopechat-backend]** — Асинхронные прикладные сервисы на чистом `asyncio`, архив SQLite `WAL`, кеширование L1/L2, управление каталогами ОС и оркестрация WebAI
+  - **[WebAI Provider][webai-provider]** — Независимые Python-клиенты для веб-сессий ChatGPT, Gemini, Claude и Grok, извлечение cookie из браузеров и вход через CDP
+  - **Семейство Flow** — [FlowCoord][flowcoord] *(конкурентность, отказоустойчивость, планирование и владение ресурсами)*, [FlowEvent][flowevent] *(внутрипроцессная доставка событий)* и [FlowPipeline][flowpipeline] *(синхронные и асинхронные конвейеры данных и потоков)*
+- **[MCP Python SDK][mcp-repo]** — Официальная реализация протокола `MCPServer` (`stdio` и `streamable-http`)
+- **[orjson][orjson-repo]** — Быстрая JSON-сериализация для компактных, экономичных по токенам ответов инструментов
+
+Распространяется по лицензии GPL-3.0-only. Подробнее см. [LICENSE][license] и [COPYRIGHT][copyright].
 
 [ci-shield]: https://img.shields.io/github/actions/workflow/status/TahsinCr/siopechat-mcp/ci.yml?branch=main&event=push&label=CI&style=for-the-badge&logo=github&logoColor=white
 [pypi-shield]: https://img.shields.io/pypi/v/siopechat-mcp?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white
@@ -209,7 +289,19 @@ python -m unittest discover -s tests -p "test_*.py" -v
 [releases]: https://github.com/TahsinCr/siopechat-mcp/releases/latest
 [siopechat]: https://github.com/TahsinCr/siopechat
 [siopechat-backend]: https://github.com/TahsinCr/siopechat-backend
+[webai-provider]: https://github.com/TahsinCr/webai-provider
+[flowcoord]: https://github.com/TahsinCr/python-flowcoord
+[flowevent]: https://github.com/TahsinCr/python-flowevent
+[flowpipeline]: https://github.com/TahsinCr/python-flowpipeline
 [license]: LICENSE
 [copyright]: COPYRIGHT
 [mcp-repo]: https://github.com/modelcontextprotocol/python-sdk
 [orjson-repo]: https://github.com/ijl/orjson
+[features]: #ключевые-возможности
+[ecosystem]: #экосистема-siopechat
+[install]: #установка
+[quickstart]: #быстрый-старт
+[tools]: #инструменты-и-ресурсы-mcp
+[policy]: #конфигурация-и-политика-доступа
+[architecture]: #техническая-архитектура-конкурентность-и-разработка
+[dependencies]: #зависимости
