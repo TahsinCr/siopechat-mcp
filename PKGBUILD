@@ -1,7 +1,7 @@
 # Maintainer: TahsinCr <Tahsincr@outlook.com>
-# Ready for AUR submission (v1.0.0 PyPI sdist).
+# Ready for AUR submission (v1.0.2 PyPI sdist).
 pkgname=siopechat-mcp
-pkgver=1.0.0
+pkgver=1.0.2
 pkgrel=1
 pkgdesc="Standard, token-efficient MCP server for SiopeChat web AI sessions"
 arch=('any')
@@ -10,7 +10,7 @@ license=('GPL-3.0-only')
 depends=('python>=3.10')
 makedepends=('python-pip')
 source=("https://files.pythonhosted.org/packages/source/s/siopechat-mcp/siopechat_mcp-${pkgver}.tar.gz")
-sha256sums=('35ee05159a959a37a09e6a0193ada15909f2837df69d58e7c8087d0754dea6c7')
+sha256sums=('0cc0c8a19b1f47c6887f72f9fb26effebba00198727696447e8de707e4a6b691')
 
 package() {
   local venv_dir="/opt/${pkgname}/venv"
