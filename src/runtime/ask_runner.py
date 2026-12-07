@@ -111,19 +111,38 @@ async def resolve_target_chat(
         ) is not None:
             raise PolicyDeniedError(err)
         return acc_info, summary.id, summary.temporary
+    acc_info = await resolve_new_account(
+        backend,
+        policy=policy,
+        account=account,
+        provider=provider,
+        project_id=project_id,
+        temporary=temporary,
+    )
+    created = await backend.chats.create(acc_info.key, project_id=project_id, temporary=temporary)
+    return acc_info, created.id, temporary
+
+
+async def resolve_new_account(
+    backend: Any,
+    *,
+    policy: EffectivePolicy,
+    account: str | None,
+    provider: str | None,
+    project_id: str | None,
+    temporary: bool,
+) -> Any:
     acc_info = await backend.accounts.resolve(account, provider=provider)
-    req_mode = "ephemeral" if temporary else "read-write"
     if (
         err := policy.check(
             "siope_ask(send)",
-            req_mode,
+            "ephemeral" if temporary else "read-write",
             account=acc_info.key,
             project_id=project_id,
         )
     ) is not None:
         raise PolicyDeniedError(err)
-    created = await backend.chats.create(acc_info.key, project_id=project_id, temporary=temporary)
-    return acc_info, created.id, temporary
+    return acc_info
 
 
 async def cleanup_unsubmitted_chat(
@@ -144,6 +163,7 @@ async def execute_stream(
     params: AskParams,
     ctx: Context[Any, Any] | None,
     report: bool,
+    job: JobRecord | None = None,
 ) -> dict[str, Any]:
     """Stream send/edit/retry updates and return compact serialized MCP response payload."""
     backend = app_ctx.backend
@@ -185,6 +205,8 @@ async def execute_stream(
     stream_error: str | None = None
 
     async for update in stream_iter:
+        if job is not None and update.kind == "started":
+            job.stream_started = True
         if update.message_id:
             last_message_id = update.message_id
         if update.kind == "error":
@@ -267,7 +289,7 @@ def submit_job(
 ) -> JobRecord:
     """Schedule a background ask job enforcing per-account concurrency."""
 
-    async def _run(_record: JobRecord) -> dict[str, Any]:
+    async def _run(record: JobRecord) -> dict[str, Any]:
         try:
             return await execute_stream(
                 app_ctx,
@@ -277,8 +299,10 @@ def submit_job(
                 params=params,
                 ctx=None,
                 report=False,
+                job=record,
             )
         except Exception as exc:
+            record.stream_started = False
             await cleanup_unsubmitted_chat(
                 app_ctx.backend,
                 created_new=created_new,
@@ -287,6 +311,8 @@ def submit_job(
                 exc=exc,
             )
             raise
+        finally:
+            record.stream_started = False
 
     return app_ctx.jobs.submit(
         account_key=acc_info.key,
@@ -416,88 +442,84 @@ async def fanout_targets(
 ) -> dict[str, Any]:
     """Run parallel multi-target ask across foreground, background, or bounded-wait modes."""
     backend = app_ctx.backend
-    if not background and wait_seconds is None:
-
-        async def _run_fg(t_acc: str | None, t_prov: str | None) -> dict[str, Any]:
-            acc_info, target_chat_id, is_temp = await resolve_target_chat(
-                backend,
-                policy=policy,
-                action="send",
-                chat_id=None,
-                account=t_acc,
-                provider=t_prov,
-                project_id=params.project_id,
-                temporary=params.temporary,
-            )
-            try:
-                async with app_ctx.jobs.account_slot(acc_info.key):
-                    return await execute_stream(
-                        app_ctx,
-                        acc_info=acc_info,
-                        target_chat_id=target_chat_id,
-                        is_temporary=is_temp,
-                        params=params,
-                        ctx=ctx,
-                        report=False,
-                    )
-            except Exception as exc:
-                await cleanup_unsubmitted_chat(
-                    backend, created_new=True, is_temporary=is_temp, chat_id=target_chat_id, exc=exc
-                )
-                raise
-
-        outcomes = await asyncio.gather(
-            *(_run_fg(a, p) for a, p in targets), return_exceptions=True
-        )
-        results, errors = [], []
-        for (t_acc, t_prov), out in zip(targets, outcomes, strict=True):
-            if isinstance(out, Exception):
-                errors.append(format_fanout_error(out, target=t_acc or t_prov, provider=t_prov))
-            else:
-                results.append(out)
-        return prune_empty({"results": results, "errors": errors or None})
-
-    resolved_targets = await asyncio.gather(
+    resolved = await asyncio.gather(
         *(
-            resolve_target_chat(
+            resolve_new_account(
                 backend,
                 policy=policy,
-                action="send",
-                chat_id=None,
-                account=t_acc,
-                provider=t_prov,
+                account=account,
+                provider=provider,
                 project_id=params.project_id,
                 temporary=params.temporary,
             )
-            for t_acc, t_prov in targets
+            for account, provider in targets
         ),
         return_exceptions=True,
     )
-    records: list[JobRecord] = []
-    jobs_out: list[dict[str, Any]] = []
+    accounts = {}
     errors_out: list[dict[str, Any]] = []
-    for (t_acc, t_prov), resolved in zip(targets, resolved_targets, strict=True):
-        if isinstance(resolved, Exception):
+    for (account, provider), outcome in zip(targets, resolved, strict=True):
+        if isinstance(outcome, asyncio.CancelledError):
+            raise outcome
+        if isinstance(outcome, Exception):
             errors_out.append(
-                format_fanout_error(resolved, target=t_acc or t_prov, provider=t_prov)
+                format_fanout_error(outcome, target=account or provider, provider=provider)
             )
-            continue
-        acc_info, target_chat_id, is_temp = resolved
-        rec = submit_job(
-            app_ctx,
-            acc_info=acc_info,
-            target_chat_id=target_chat_id,
-            is_temporary=is_temp,
-            params=params,
-            created_new=True,
+        else:
+            accounts.setdefault(outcome.key, (account or provider, outcome))
+
+    async def _run(acc: Any) -> dict[str, Any] | JobRecord:
+        chat = await backend.chats.create(
+            acc.key, project_id=params.project_id, temporary=params.temporary
         )
-        records.append(rec)
-        jobs_out.append(app_ctx.jobs.summarize(rec))
+        if background or wait_seconds is not None:
+            return submit_job(
+                app_ctx,
+                acc_info=acc,
+                target_chat_id=chat.id,
+                is_temporary=chat.temporary,
+                params=params,
+                created_new=True,
+            )
+        try:
+            async with app_ctx.jobs.account_slot(acc.key):
+                return await execute_stream(
+                    app_ctx,
+                    acc_info=acc,
+                    target_chat_id=chat.id,
+                    is_temporary=chat.temporary,
+                    params=params,
+                    ctx=ctx,
+                    report=False,
+                )
+        except Exception as exc:
+            await cleanup_unsubmitted_chat(
+                backend, created_new=True, is_temporary=chat.temporary, chat_id=chat.id, exc=exc
+            )
+            raise
+
+    outcomes = await asyncio.gather(
+        *(_run(acc) for _, acc in accounts.values()), return_exceptions=True
+    )
+    results: list[dict[str, Any]] = []
+    records: list[JobRecord] = []
+    for (target, acc), outcome in zip(accounts.values(), outcomes, strict=True):
+        if isinstance(outcome, asyncio.CancelledError):
+            raise outcome
+        if isinstance(outcome, Exception):
+            errors_out.append(format_fanout_error(outcome, target=target, provider=acc.provider))
+        elif isinstance(outcome, JobRecord):
+            records.append(outcome)
+        else:
+            results.append(outcome)
+
+    if not background and wait_seconds is None:
+        return prune_empty({"results": results, "errors": errors_out})
 
     if background:
         return prune_empty(
             {
-                "jobs": jobs_out,
+                "jobs": [app_ctx.jobs.summarize(rec) for rec in records],
                 "errors": errors_out or None,
                 "hint": "Call siope_ask(action='status') or siope_ask(action='collect', job_id=...) later.",
             }

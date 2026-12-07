@@ -381,6 +381,10 @@ class PolicyAndConfigTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(inv_pol_res["policy"]["default"], "deny")
                 self.assertIn("Invalid default mode", inv_pol_res["policy"]["error"])
 
+                _write_json(corrupt_pol, {"accounts": ["invalid"]})
+                blocked = _tool_data(await srv.call_tool("siope_accounts", {"action": "list"}))
+                self.assertEqual(blocked["error"]["code"], "policy_denied")
+
                 # 2. MCP roots returning home directory skips ~/.siopechat instead of treating ~ as a project
                 pm = PolicyManager(config_dir=backend.paths.config_dir)
 

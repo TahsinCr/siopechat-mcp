@@ -7,6 +7,7 @@ import json
 import tempfile
 import unittest
 from typing import Any
+from unittest.mock import AsyncMock, patch
 
 from _fakes import FakeProviderRegistry
 from siopechat_backend import MessageRecord, SiopeBackend, StreamUpdate
@@ -50,6 +51,59 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         release.set()
         result = await jobs.collect(rec.job_id, wait_seconds=1)
         self.assertEqual((result["status"], result["text"]), ("completed", "completed reply"))
+
+    async def test_cancel_queued_followup_keeps_current_chat_stream(self) -> None:
+        registry = FakeProviderRegistry()
+        with tempfile.TemporaryDirectory() as tmp:
+            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
+                account = await backend.accounts.add_from_cookies(
+                    WebAIProviderType.CHATGPT, {"session": "tok"}, label="main"
+                )
+                chat = await backend.chats.create(account.key)
+                server = create_server(backend=backend)
+                first_started = asyncio.Event()
+                second_waiting = asyncio.Event()
+                release = asyncio.Event()
+                send = backend.messages.send
+
+                async def gated_send(chat_id: str, prompt: str, **options: Any):
+                    if prompt == "second":
+                        second_waiting.set()
+                    async for event in send(chat_id, prompt, **options):
+                        yield event
+                        if prompt == "first" and event.kind == "started":
+                            first_started.set()
+                            await release.wait()
+
+                with (
+                    patch.object(backend.messages, "send", side_effect=gated_send),
+                    patch.object(
+                        backend.messages, "cancel", new=AsyncMock(return_value=True)
+                    ) as cancel,
+                ):
+
+                    async def submit(prompt: str) -> str:
+                        response = await server.call_tool(
+                            "siope_ask", {"chat_id": chat.id, "prompt": prompt, "background": True}
+                        )
+                        return _tool_data(response)["job_id"]
+
+                    first = await submit("first")
+                    await asyncio.wait_for(first_started.wait(), 2)
+                    second = await submit("second")
+                    try:
+                        await asyncio.wait_for(second_waiting.wait(), 2)
+                        result = await server.call_tool(
+                            "siope_ask", {"action": "cancel", "job_id": second}
+                        )
+                        self.assertEqual(_tool_data(result)["status"], "cancelled")
+                        cancel.assert_not_awaited()
+                    finally:
+                        release.set()
+                        result = await server.call_tool(
+                            "siope_ask", {"action": "collect", "job_id": first, "wait_seconds": 2}
+                        )
+                    self.assertEqual(_tool_data(result)["status"], "completed")
 
     async def test_per_account_limit_two_and_no_global_limit(self) -> None:
         registry = FakeProviderRegistry(stream_delay=0.012)
@@ -304,8 +358,6 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(dl_json, {"downloads": []})
 
     async def test_partial_list_isolation_orphan_cleanup_validation_and_multi_wait(self) -> None:
-        from unittest.mock import patch
-
         from webaiprovider.errors import PromptTooLong
 
         registry = FakeProviderRegistry(stream_delay=0.015)

@@ -60,6 +60,23 @@ class CoreToolsTests(unittest.IsolatedAsyncioTestCase):
                 mock_auth.assert_awaited_once_with("all", browser=None, profile=None)
                 self.assertEqual(auth_res["added"][0]["key"], "chatgpt:main")
 
+                for added in ([], [fake_acc]):
+                    with patch.object(
+                        backend.accounts,
+                        "auth_from_browser",
+                        new=AsyncMock(
+                            return_value={
+                                "added": added,
+                                "updated": [],
+                                "errors": [
+                                    "Diagnostic\nAuthorization: Bearer fake_sensitive_value"
+                                ],
+                            }
+                        ),
+                    ):
+                        diagnostics = _tool_data(await server.call_tool("siope_auth", {}))
+                        self.assertNotIn("fake_sensitive_value", json.dumps(diagnostics))
+
                 # v20 decryption failure surfaces mode='login' hint
                 with patch.object(
                     backend.accounts,
@@ -112,6 +129,30 @@ class CoreToolsTests(unittest.IsolatedAsyncioTestCase):
                 models = _tool_data(await server.call_tool("siope_accounts", {"action": "models"}))
                 self.assertIn("chatgpt:primary", models["models_by_account"])
                 self.assertIn("claude:work", models["models_by_account"])
+
+                initial = await backend.chats.list("chatgpt:primary")
+                for targeting in ({"accounts": [" "]}, {"providers": [], "account": "primary"}):
+                    invalid = _tool_data(
+                        await server.call_tool(
+                            "siope_ask", {"prompt": "Invalid selection", **targeting}
+                        )
+                    )
+                    self.assertEqual(invalid["error"]["code"], "validation_error")
+                self.assertEqual(await backend.chats.list("chatgpt:primary"), initial)
+
+                dedup = _tool_data(
+                    await server.call_tool(
+                        "siope_ask",
+                        {
+                            "prompt": "One run",
+                            "accounts": [" primary ", "chatgpt:primary"],
+                            "providers": ["chatgpt"],
+                        },
+                    )
+                )
+                self.assertEqual(len(dedup["results"]), 1)
+                self.assertEqual(dedup["results"][0]["account_key"], "chatgpt:primary")
+                self.assertEqual(len((await backend.chats.list("chatgpt:primary")).items), 1)
 
                 # siope_ask single target + artifact metadata-only + follow-up chat_id
                 ask1 = _tool_data(await server.call_tool("siope_ask", {"prompt": "Hello ChatGPT"}))
@@ -242,6 +283,17 @@ class CoreToolsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     proj_detail["project"]["instructions"], "Ultra secret project instructions"
                 )
+                provider = await backend.accounts.provider_for("chatgpt:primary")
+                proj = await backend.projects.get(created_proj["id"])
+                remote_proj = await provider.projects.get(proj.remote_id)
+                remote_proj.title = "Renamed remotely"
+                refreshed = _tool_data(
+                    await server.call_tool(
+                        "siope_projects",
+                        {"action": "get", "project_id": proj.id, "sync": True},
+                    )
+                )
+                self.assertEqual(refreshed["project"]["name"], "Renamed remotely")
 
                 # siope_search across projects & messages with caller-supplied limit=None
                 proj_hits = _tool_data(

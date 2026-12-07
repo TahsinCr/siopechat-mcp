@@ -161,13 +161,15 @@ async def siope_projects(
             )
 
         req_mode = "read-only" if action in ("get", "attachments") else "read-write"
-        err, _ = await check_project_access(
+        err, account_key = await check_project_access(
             backend, rt.policy, f"projects.{action}", req_mode, project_id
         )
         if err is not None:
             return err
 
         if action == "get":
+            if sync and account_key is not None:
+                await backend.projects.sync_account(account_key)
             proj, atts = await asyncio.gather(
                 backend.projects.get(project_id),
                 backend.projects.list_attachments(project_id),

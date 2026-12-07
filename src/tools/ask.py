@@ -118,7 +118,13 @@ async def siope_ask(
     """Prompt WebAI providers (foreground, parallel, or background), edit/retry/cancel, or collect jobs."""
     app_ctx = get_app_context(ctx)
     rt = await get_runtime_settings(app_ctx, ctx)
-    if account is None and provider is None and chat_id is None and not accounts and not providers:
+    if (
+        account is None
+        and provider is None
+        and chat_id is None
+        and accounts is None
+        and providers is None
+    ):
         account = rt.config.default_account
         provider = rt.config.default_provider
     model = model if model is not None else rt.config.default_model
@@ -180,12 +186,19 @@ async def siope_ask(
         tool_timeout=tool_timeout,
     )
 
-    targets: list[tuple[str | None, str | None]] = []
-    if accounts:
-        targets.extend((a, None) for a in accounts if a and a.strip())
-    if providers:
-        targets.extend((None, p) for p in providers if p and p.strip())
-    if targets:
+    if accounts is not None or providers is not None:
+        targets = list(
+            dict.fromkeys(
+                [(value.strip(), None) for value in accounts or () if value.strip()]
+                + [(None, value.strip()) for value in providers or () if value.strip()]
+            )
+        )
+        if not targets:
+            return error_payload("validation_error", "Provide at least one account or provider.")
+        if account is not None or provider is not None:
+            return error_payload(
+                "validation_error", "Use account/provider or accounts/providers for targeting."
+            )
         if action != "send":
             return error_payload(
                 "validation_error", "Multi-target accounts/providers only supports action='send'."

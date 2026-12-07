@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 from mcp.server.mcpserver import Context
 from pydantic import Field
 
-from ..formatting.errors import error_payload, format_error
+from ..formatting.errors import error_payload, format_error, sanitize_diagnostic
 from ..formatting.serializers import prune_empty, serialize_account
 from ..runtime.context import get_app_context, get_runtime_settings, validate_positive_float
 
@@ -104,12 +104,13 @@ async def siope_auth(
         )
         added = [serialize_account(a) for a in res.get("added", ())]
         updated = [serialize_account(a) for a in res.get("updated", ())]
-        raw_errors = list(res.get("errors", ()))
-        if not added and not updated and raw_errors:
+        raw_errors = res.get("errors", ())
+        errors = [sanitize_diagnostic(str(error)) for error in raw_errors]
+        if not added and not updated and errors:
             first = raw_errors[0]
-            first_exc = first if isinstance(first, Exception) else RuntimeError(str(first))
+            first_exc = first if isinstance(first, Exception) else RuntimeError(errors[0])
             mapped = format_error(first_exc, default_code="auth_error", provider=prov_arg)
-            mapped["error"]["errors"] = [str(e) for e in raw_errors]
+            mapped["error"]["errors"] = errors
             return prune_empty(mapped)
 
         return prune_empty(
@@ -117,7 +118,7 @@ async def siope_auth(
                 "mode": "cookies",
                 "added": added,
                 "updated": updated,
-                "errors": raw_errors or None,
+                "errors": errors or None,
             }
         )
     except Exception as exc:

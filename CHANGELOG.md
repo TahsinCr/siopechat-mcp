@@ -14,6 +14,10 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- Resolve fan-out targets before creating chats, sending once per account even when aliases overlap. Reject empty or conflicting target selections.
+- Cancel only the requested background job when another response is already streaming in the same chat.
+- Deny access when a policy's account, project, or chat scope is malformed, and keep browser authentication batch diagnostics redacted.
+- Honor `sync=true` when reading project details. Reject file previews that mix a local path with chat or artifact selectors.
 - Apply the requesting client's workspace policy to `siope://policy`, `siope://accounts`, and `siope://downloads`. Reuse both the account and project scope when filtering several downloads from the same chat.
 - Return accurate page flags and continuation ordinals for chat windows with gaps in message ordinals.
 - Keep background jobs running when a caller cancels collection, distinguish cancelled jobs from timeouts, and delete a newly created chat after an error only when the provider confirms the message was never submitted.

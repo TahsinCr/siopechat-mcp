@@ -34,6 +34,7 @@ class JobRecord:
     provider: str
     chat_id: str | None = None
     status: JobStatus = "queued"
+    stream_started: bool = False
     created_at: float = field(default_factory=time.monotonic)
     finished_at: float | None = None
     result: dict[str, Any] | None = None
@@ -164,7 +165,7 @@ class AskJobManager:
         rec = self._jobs.get(job_id)
         if rec is None:
             return error_payload("job_not_found", f"Unknown background job: {job_id}")
-        if backend is not None and rec.chat_id and rec.status == "running":
+        if backend is not None and rec.chat_id and rec.stream_started:
             with contextlib.suppress(Exception):
                 await backend.messages.cancel(rec.chat_id)
         if rec.task is not None and not rec.task.done():

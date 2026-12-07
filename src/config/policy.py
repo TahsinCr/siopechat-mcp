@@ -41,9 +41,7 @@ def _parse_mode(value: Any) -> AccessMode | None:
     return None
 
 
-def _parse_scope_map(raw: Any) -> tuple[dict[str, AccessMode], str | None]:
-    if not isinstance(raw, dict):
-        return {}, None
+def _parse_scope_map(raw: dict[str, Any]) -> tuple[dict[str, AccessMode], str | None]:
     out: dict[str, AccessMode] = {}
     bad_keys: list[str] = []
     for key, val in raw.items():
@@ -67,10 +65,12 @@ def _parse_scope_map(raw: Any) -> tuple[dict[str, AccessMode], str | None]:
 
 def load_policy_layer(path: Path | None) -> tuple[PolicyLayer | None, str | None]:
     """Load a policy JSON file, failing closed to ``deny`` on corruption or invalid mode."""
-    if path is None or not path.exists():
+    if path is None:
         return None, None
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, None
     except (OSError, ValueError) as exc:
         msg = f"Failed to parse {path.name} ({exc}); failing closed to 'deny'."
         logger.warning(msg)
@@ -91,15 +91,25 @@ def load_policy_layer(path: Path | None) -> tuple[PolicyLayer | None, str | None
     else:
         default_mode = "read-write"
 
-    accounts, acc_err = _parse_scope_map(raw.get("accounts"))
-    projects, proj_err = _parse_scope_map(raw.get("projects"))
-    chats, chat_err = _parse_scope_map(raw.get("chats"))
-    scope_errs = [e for e in (acc_err, proj_err, chat_err) if e]
+    scopes = {}
+    scope_errs = []
+    for name in ("accounts", "projects", "chats"):
+        entries = raw.get(name, {})
+        if not isinstance(entries, dict):
+            msg = f"Invalid {name} scope in {path.name}; expected a JSON object. Failing closed to 'deny'."
+            logger.warning(msg)
+            return PolicyLayer(default="deny"), msg
+        scopes[name], err = _parse_scope_map(entries)
+        if err:
+            scope_errs.append(err)
     err_msg = f"{path.name}: {'; '.join(scope_errs)}" if scope_errs else None
     if err_msg:
         logger.warning(err_msg)
     return PolicyLayer(
-        default=default_mode, accounts=accounts, projects=projects, chats=chats
+        default=default_mode,
+        accounts=scopes["accounts"],
+        projects=scopes["projects"],
+        chats=scopes["chats"],
     ), err_msg
 
 

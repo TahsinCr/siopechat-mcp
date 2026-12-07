@@ -101,3 +101,15 @@ class FilesAndResearchTests(unittest.IsolatedAsyncioTestCase):
                     )
                 )
                 self.assertIn("Remote Report", dl_preview["text"])
+
+                ambiguous = _tool_data(
+                    await server.call_tool(
+                        "siope_files",
+                        {
+                            "action": "read_preview",
+                            "chat_id": chat_id,
+                            "path": dl["download"]["path"],
+                        },
+                    )
+                )
+                self.assertEqual(ambiguous["error"]["code"], "validation_error")

@@ -44,7 +44,7 @@ _BEARER_RE = re.compile(r"(?i)\bbearer[ \t]+[A-Za-z0-9._\-+/=]{12,}")
 _MAX_ERROR_CHARS = 600
 
 
-def _sanitize_message(message: str) -> str:
+def sanitize_diagnostic(message: str) -> str:
     cleaned = _SECRET_HEADER_RE.sub(r"\1=[REDACTED]", message)
     cleaned = _BEARER_RE.sub("Bearer [REDACTED]", cleaned)
     if len(cleaned) > _MAX_ERROR_CHARS:
@@ -78,7 +78,7 @@ def error_payload(
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a compact structured error dictionary without empty fields."""
-    err: dict[str, Any] = {"code": code, "message": _sanitize_message(message)}
+    err: dict[str, Any] = {"code": code, "message": sanitize_diagnostic(message)}
     if hint:
         err["hint"] = hint
     if extra:
@@ -201,7 +201,7 @@ def format_error(
     provider: str | None = None,
 ) -> dict[str, Any]:
     """Translate backend, provider, profile, and OS exceptions into concise MCP errors."""
-    msg = _sanitize_message(str(exc).strip() or exc.__class__.__name__)
+    msg = sanitize_diagnostic(str(exc).strip() or exc.__class__.__name__)
     target_prov = provider if provider and provider != "all" else "<provider>"
 
     if isinstance(exc, DuplicateSessionError):

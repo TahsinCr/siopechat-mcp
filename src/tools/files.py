@@ -148,21 +148,27 @@ async def siope_files(
             return {"downloads": [serialize_download(r) for r in visible]}
 
         if action == "read_preview":
-            if chat_id:
-                err, _, _ = await check_chat_access(
-                    backend, rt.policy, "files.read_preview", "read-only", chat_id
-                )
-                if err is not None:
+            if path is not None:
+                if not path.strip() or any(
+                    v is not None for v in (chat_id, message_id, artifact_id)
+                ):
+                    return error_payload(
+                        "validation_error", "Use path or chat_id and artifact_id for read_preview."
+                    )
+                if (err := rt.policy.check("files.read_preview", "read-only")) is not None:
                     return err
-            elif (err := rt.policy.check("files.read_preview", "read-only")) is not None:
-                return err
-            target: Any = path
-            if target is None:
+                target: Any = path
+            else:
                 if not chat_id or not artifact_id:
                     return error_payload(
                         "validation_error",
                         "Provide path or (chat_id + artifact_id) for read_preview.",
                     )
+                err, _, _ = await check_chat_access(
+                    backend, rt.policy, "files.read_preview", "read-only", chat_id
+                )
+                if err is not None:
+                    return err
                 target = await _resolve_chat_artifact(backend, chat_id, artifact_id, message_id)
                 if target is None:
                     return error_payload("artifact_not_found", f"Unknown artifact: {artifact_id}")
