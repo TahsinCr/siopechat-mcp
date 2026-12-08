@@ -10,13 +10,15 @@
 
 [Depo][repository] · [Değişiklikler][changelog] · [Son sürüm][releases] · [SiopeChat][siopechat] · [SiopeChat Backend][siopechat-backend] · [GPL-3.0 Lisansı][license]
 
-**Antigravity, Claude Code, Cursor, Codex ve Gemini CLI’ı yerel ChatGPT, Gemini, Claude ve Grok web oturumlarınıza doğrudan bağlayın.**
+**Antigravity, Claude Code, Cursor ve Codex’i yerel ChatGPT, Gemini, Claude ve Grok web oturumlarınıza doğrudan bağlayın.**
 
 Kodlama ajanlarınıza mevcut WebAI hesaplarınıza, sohbet geçmişlerinize, projelerinize ve Deep Research akışlarınıza politika denetimli ve doğrudan erişim kazandırın — [SiopeChat][siopechat] ile aynı yerel SQLite arşivini paylaşırken istemcinin token tüketimini en düşük seviyede tutun.
 
+![SiopeChat MCP ile SiopeChat ve Claude Code arasında canlı eşitleme](assets/mcp-side-by-side-sync.gif)
+
 > **Kapsam notu:** SiopeChat MCP, web sohbet oturumları için bağımsız bir Model Context Protocol (MCP) sunucusudur. Mevcut tarayıcı oturumlarınızı kullanır; **resmî geliştirici API anahtarı gerektirmez**. Sağlayıcı web protokolleri önceden haber verilmeksizin değişebilir; bu proje OpenAI, Anthropic, Google veya xAI ile ilişkili değildir.
 
-[Öne Çıkan Özellikler][features] · [SiopeChat Ailesi][ecosystem] · [Kurulum][install] · [Hızlı Başlangıç][quickstart] · [MCP Araçları ve Kaynakları][tools] · [Erişim Politikası][policy] · [Teknik Mimari][architecture] · [Bağımlılıklar][dependencies]
+[Öne Çıkan Özellikler][features] · [SiopeChat Ailesi][ecosystem] · [Kurulum][install] · [Güncelleme][updates] · [Hızlı Başlangıç][quickstart] · [MCP Araçları ve Kaynakları][tools] · [Erişim Politikası][policy] · [Teknik Mimari][architecture] · [Bağımlılıklar][dependencies]
 
 ---
 
@@ -24,19 +26,45 @@ Kodlama ajanlarınıza mevcut WebAI hesaplarınıza, sohbet geçmişlerinize, pr
 
 ### Tekrarsız Ortak Çalışma Zamanı ve Sınırsız Çoklu Hesap
 
-Doğrudan [SiopeChat Backend][siopechat-backend] üzerine kurulu olan `siopechat-mcp`; [SiopeChat][siopechat] terminal çalışma alanıyla birebir aynı `siopechat.sqlite3` veritabanını, tarayıcı oturumlarını, L1/L2 önbelleklerini ve proje kataloğunu paylaşır. Farklı sağlayıcılardan veya aynı sağlayıcıdan dilediğiniz kadar hesabı terminalde bir kez bağlamanız ya da `siope_auth` ile eklemeniz yeterlidir.
+Doğrudan [SiopeChat Backend][siopechat-backend] üzerine kurulu olan `siopechat-mcp`, [SiopeChat][siopechat] terminal çalışma alanıyla birebir aynı yerel durumu paylaşır; böylece kodlama ajanlarınız ve terminaliniz her an eşzamanlı kalır.
+
+- **Tek yerel doğruluk kaynağı:** Birebir aynı `siopechat.sqlite3` veritabanını (SQLite `WAL`), tarayıcı oturumlarını, L1/L2 önbelleklerini ve proje kataloğunu kullanır; çift kopya veya ek eşitleme gerekmez.
+- **Sınırsız çoklu hesap desteği:** Farklı sağlayıcılardan (ChatGPT, Gemini, Claude, Grok) veya aynı sağlayıcıdan dilediğiniz kadar hesabı terminalde bir kez bağlamanız ya da doğrudan `siope_auth` ile eklemeniz yeterlidir.
+- **Doğal araçlar arası süreklilik:** SiopeChat’te açık bir sohbetin son turlarını kodlama ajanınıza okutun veya konuşmayı ajan üzerinden sürdürün; güncellemeler her iki tarafta canlı olarak görünür.
+
+---
 
 ### Paralel Çoklu Sağlayıcı Yayılımı (Fan-Out) ve Arka Plan Görevleri
 
-`siope_ask` ile tek bir sağlayıcıya soru sorabilir (`chat_id` devamı veya yeni/geçici sohbet) ya da aynı istemi birden fazla hesap ve sağlayıcıya paralel olarak gönderebilirsiniz. Uzun süren sorgular ve Deep Research işleri arka planda (`background=True`, `wait_seconds`, `status`, `collect`, `cancel`) çalışır; hesap başına en fazla **2 eşzamanlı aktif sohbet** sınırı uygulanırken **farklı hesaplar arasında küresel bir sınır yoktur**.
+API anahtarı kullanmadan, sekme değiştirmeden ve ajan akışınızı kilitlemeden tek bir modele soru sorun veya aynı istemi birden fazla sağlayıcıya aynı anda yönlendirin.
+
+![Claude Code içinde siope_ask ile paralel çoklu sağlayıcı yayılımı](assets/mcp-parallel-fanout.gif)
+
+- **Tekil hedef veya paralel yayılım (`siope_ask`):** Mevcut bir `chat_id` sohbetini sürdürün, yeni bir sohbet açın ya da tek bir soruyu aynı anda ChatGPT, Claude, Gemini ve Grok’a göndererek mimari yaklaşımları yan yana kıyaslayın.
+- **Geçici inceleme sohbetleri:** Yerel sohbet arşivinizi kirletmeden hızlı ikinci görüş almak için `temporary=True` ile geçici sorgular çalıştırın.
+- **Bloklamayan arka plan yürütümü:** Uzun süren sorguları ve Deep Research görevlerini asenkron yönetin (`background=True`, `wait_seconds`, `status`, `collect`, `cancel`); hesap başına en fazla **2 eşzamanlı aktif sohbet** sınırı uygulanırken **farklı hesaplar arasında küresel sınır yoktur**.
+
+---
 
 ### Katmanlı Erişim Kontrolü (Fail-Closed Güvenlik)
 
-Varsayılan tercihleri (`config.json`) güvenlik kurallarından (`policy.json`) ayırır; küresel (`~/.siopechat/config/`) ve proje bazlı (`.siopechat/`) iki katmanda çalışır. Hesap, proje veya sohbet bazında `deny`, `read-only`, `ephemeral` veya `read-write` izinleri tanımlayabilirsiniz. Kurallar tek yönlü daraltma ilkesiyle işler — proje dosyaları izinleri yalnızca sıkılaştırabilir, asla genişletemez; hiçbir MCP aracı ayar veya politika dosyalarını değiştiremez.
+Kişisel sohbetlerinizi gizli, çalışma projelerinizi güvende tutun; kodlama ajanlarının aşamayacağı açık ve denetlenebilir güvenlik sınırları tanımlayın.
+
+![SiopeChat MCP katmanlı erişim politikası ve fail-closed güvenlik denetimi](assets/mcp-policy-guardrails.gif)
+
+- **Yapılandırmadan ayrılmış güvenlik katmanı:** Varsayılan tercihleri (`config.json`) güvenlik kurallarından (`policy.json`) ayırır; küresel (`~/.siopechat/config/`) ve proje bazlı (`.siopechat/`) iki katmanda işler.
+- **İnce taneli izin düzeyleri:** Hesap, proje veya tekil sohbet bazında `deny`, `read-only`, `ephemeral` veya `read-write` izinleri uygulayın; engellenen hesaplar tamamen gizlenir, izinsiz yazma veya silme girişimleri yapılandırılmış `policy_denied` hatasıyla durdurulur.
+- **Tek yönlü fail-closed güvence:** Proje dosyaları küresel izinleri yalnızca sıkılaştırabilir, asla genişletemez; hiçbir MCP aracı ayar veya politika dosyalarını değiştiremez ve etkin kurallar `siopechat-mcp policy` ile anında denetlenebilir.
+
+---
 
 ### Token-Verimli Standart JSON Çıktıları
 
-Kodlama ajanlarının bağlam penceresini yormamak için tasarlanmıştır: boş/null alan temizleme, `fields` projeksiyonu (istenmeyen blokların serileştirilmesini tamamen atlama), varsayılan `include_thinking=False` ve `include_source_snippets=False`, SQLite pencereli geçmiş okuma (`tail`, `head`, `from_ordinal`, `to_ordinal`, `roles`, `max_chars_per_message`) ve satır içi ikili veri dökmeden yalnızca meta veri içeren artifact nesneleri.
+Kodlama ajanlarının bağlam penceresini yormadan hızlı ve öngörülebilir yanıtlar döndürmek için tasarlanmıştır:
+
+- **En az yükle serileştirme:** Otomatik boş/null alan temizleme ve hariç tutulan blokların serileştirilmesini tamamen atlayan `fields` projeksiyonu.
+- **Tutumlu varsayılanlar:** Ayrıntılı düşünme adımları ve web alıntılarının yalnızca gerektiğinde getirilmesi için varsayılan `include_thinking=False` ve `include_source_snippets=False`.
+- **SQLite pencereli okuma ve meta veri artifact’ları:** Sohbet geçmişinden yalnızca ihtiyaç duyulan aralığı çekin (`tail`, `head`, `from_ordinal`, `to_ordinal`, `roles`, `max_chars_per_message`) ve üretilen artifact’ları satır içi ikili veri dökmeden yalnızca meta verileriyle inceleyin.
 
 ---
 
@@ -48,7 +76,7 @@ SiopeChat MCP, aynı yerel veritabanını, hesap oturumlarını ve proje yapıs�
 | --- | --- | --- |
 | **[SiopeChat][siopechat]** | Bölünmüş panelli Textual terminal çalışma alanı | Günlük çoklu model sohbeti, karşılaştırma, proje yönetimi ve araştırma için |
 | **[SiopeChat Backend][siopechat-backend]** | UI’dan bağımsız, saf `asyncio` Python çekirdek kütüphanesi | Kendi arayüzünü, otomasyonunu veya botunu SiopeChat altyapısıyla geliştirmek için |
-| **[SiopeChat MCP][repository]** *(bu depo)* | Standart, token-verimli Model Context Protocol (MCP) sunucusu | Antigravity, Claude Code, Cursor, Codex veya Gemini CLI gibi kodlama ajanlarına yerel SiopeChat hesaplarınızı, sohbet geçmişinizi, projelerinizi ve Deep Research akışlarınızı bağlamak için |
+| **[SiopeChat MCP][repository]** *(bu depo)* | Standart, token-verimli Model Context Protocol (MCP) sunucusu | Antigravity, Claude Code, Cursor veya Codex gibi kodlama ajanlarına yerel SiopeChat hesaplarınızı, sohbet geçmişinizi, projelerinizi ve Deep Research akışlarınızı bağlamak için |
 
 Üç bileşen de ortak `siopechat.sqlite3` yerel deposunu ve oturum yapılandırmasını kullanır; terminalde bağladığınız bir hesaba MCP sunucusu üzerinden anında erişebilir, MCP üzerinden eklediğiniz hesabı terminalde doğrudan kullanabilirsiniz.
 
@@ -99,9 +127,26 @@ uv run siopechat-mcp --help
 
 ---
 
+## Güncelleme
+
+Kurulu sürümünüzü istediğiniz zaman `siopechat-mcp --version` ile kontrol edebilir, kurulum yaptığınız paket yöneticisiyle güncelleyebilirsiniz:
+
+- **`uv tool` / `pipx` / `pip`:** `uv tool upgrade siopechat-mcp`, `pipx upgrade siopechat-mcp` veya `python -m pip install -U siopechat-mcp` *(`uvx` ile çalıştırıyorsanız `uvx --refresh siopechat-mcp`)*.
+- **Homebrew (macOS ve Linux):** `brew upgrade siopechat-mcp`
+- **Windows (`winget` / `.msi`):** `winget upgrade TahsinCr.SiopeChatMCP` ya da [Son sürüm][releases] sayfasından güncel `.msi` paketini kurun.
+
+---
+
 ## Hızlı Başlangıç
 
-### `stdio` (Antigravity / Claude Code / Cursor / Codex / Gemini CLI)
+### `stdio` (Antigravity / Claude Code / Cursor / Codex)
+
+`siopechat` sunucusunu kullandığınız ajanın MCP yapılandırma dosyasına ekleyin:
+
+- **Antigravity:** `~/.gemini/config/mcp_config.json` *(macOS/Linux)* veya `%USERPROFILE%\.gemini\config\mcp_config.json` *(Windows)*
+- **Claude Code:** `~/.claude.json` *(macOS/Linux)*, `%USERPROFILE%\.claude.json` *(Windows)* ya da `<proje>/.mcp.json` — veya `claude mcp add siopechat -- siopechat-mcp` komutunu çalıştırın
+- **Cursor:** `~/.cursor/mcp.json` *(macOS/Linux)*, `%USERPROFILE%\.cursor\mcp.json` *(Windows)* ya da `<proje>/.cursor/mcp.json`
+- **Codex:** `~/.codex/config.toml` *(macOS/Linux)*, `%USERPROFILE%\.codex\config.toml` *(Windows)* ya da `<proje>/.codex/config.toml` *(TOML formatında `[mcp_servers.siopechat]` altında `command = "siopechat-mcp"`, veya `codex mcp add siopechat -- siopechat-mcp`)*
 
 ```json
 {
@@ -177,25 +222,25 @@ siopechat-mcp policy [--workspace PATH] [--data-dir PATH]
 
 ## Yapılandırma ve Erişim Politikası
 
-`siopechat-mcp`, **varsayılan tercihleri** (`config.json`) ile **güvenlik kurallarını** (`policy.json`) iki katmanda ayırır:
+`siopechat-mcp`, **varsayılan tercihleri** (`config.json`) ile **güvenlik kurallarını** (`policy.json`) tüm projelerde ortak küresel katman ve depo bazlı çalışma alanı katmanı olarak ayırır:
 
-| Kapsam | Yapılandırma Yolu | Politika Yolu | Notlar |
-| --- | --- | --- | --- |
-| **Küresel (Global)** | `~/.siopechat/config/mcp-config.json` | `~/.siopechat/config/mcp-policy.json` | Tüm projelerde ortak; `siopechat-mcp init --global` ile oluşturulur |
-| **Çalışma Alanı** | `<proje>/.siopechat/config.json` | `<proje>/.siopechat/policy.json` | Depo bazlı geçersiz kılmalar; `siopechat-mcp init` ile oluşturulur |
+| Kapsam | Yapılandırma ve Politika Dosyaları | Oluşturma Komutu |
+| --- | --- | --- |
+| **Küresel (Global)** | `~/.siopechat/config/mcp-config.json`<br>`~/.siopechat/config/mcp-policy.json` | `siopechat-mcp init --global` |
+| **Çalışma Alanı** | `<proje>/.siopechat/config.json`<br>`<proje>/.siopechat/policy.json` | `siopechat-mcp init` |
 
 > **Çalışma alanı bulma sırası:** `--workspace PATH` bayrağı → istemciden gelen MCP `roots/list` → `cwd`’den yukarı doğru `.siopechat/` araması (`~/.siopechat` açıkça atlanır).
 
 ### Erişim Modları
 
-| Mod | Listeleme / Okuma / Arama | `siope_ask(temporary=True)` | Kalıcı Sohbet / Düzenleme / Auth / İndirme |
-| --- | --- | --- | --- |
-| `deny` | Engelli (`policy_denied`) | Engelli | Engelli |
-| `read-only` | İzinli | Engelli | Engelli (`--read-only` bunu katı biçimde zorlar) |
+| Mod | Listeleme / Okuma / Arama | Geçici Sorgu (`temporary=True`) | Yazma / Düzenleme / Auth / İndirme |
+| --- | :---: | :---: | :---: |
+| `deny` | Engelli | Engelli | Engelli |
+| `read-only` | İzinli | Engelli | Engelli |
 | `ephemeral` | İzinli | İzinli | Engelli |
 | `read-write` | İzinli | İzinli | İzinli |
 
-*(Görünürlük filtrelemesi modlardan bağımsızdır — `"deny"` olarak işaretlenen herhangi bir hesap, proje veya sohbet; `default` değeri `read-write`, `ephemeral` veya `read-only` olsa bile listeleme, arama ve kaynak çıktılarından tamamen gizlenir.)*
+> Engellenen çağrılar yapılandırılmış `policy_denied` hatası döndürür; `--read-only` bayrağı küresel olarak `read-only` modunu zorlar. `"deny"` olarak işaretlenen hesap, proje veya sohbetler `default` değerinden bağımsız olarak listeleme, arama ve kaynak çıktılarından da gizlenir.
 
 ### Güvenlik Değişmezleri
 
@@ -300,6 +345,7 @@ GPL-3.0-only lisansı altında yayımlanmıştır. Ayrıntılar için [LICENSE][
 [features]: #öne-çıkan-özellikler
 [ecosystem]: #siopechat-ailesi
 [install]: #kurulum
+[updates]: #güncelleme
 [quickstart]: #hızlı-başlangıç
 [tools]: #mcp-araçları-ve-kaynakları
 [policy]: #yapılandırma-ve-erişim-politikası

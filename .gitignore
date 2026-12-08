@@ -9,3 +9,4 @@ build/
 *.egg-info/
 .siopechat/
 .DS_Store
+data/
