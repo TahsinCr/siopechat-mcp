@@ -106,7 +106,7 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(_tool_data(result)["status"], "completed")
 
     async def test_per_account_limit_two_and_no_global_limit(self) -> None:
-        registry = FakeProviderRegistry(stream_delay=0.012)
+        registry = FakeProviderRegistry(stream_delay=0.08)
         with tempfile.TemporaryDirectory() as tmp:
             async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
                 await backend.accounts.add_from_cookies(
@@ -160,19 +160,20 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 )
                 prov2.peak_streams = 0
 
-                cross_jobs = []
-                for target_acc in ("acc1", "acc1", "acc2", "acc2"):
-                    res = _tool_data(
-                        await server.call_tool(
+                submitted_cross = await asyncio.gather(
+                    *(
+                        server.call_tool(
                             "siope_ask",
                             {
-                                "prompt": f"cross-{target_acc}",
+                                "prompt": f"cross-{target_acc}-{idx}",
                                 "account": target_acc,
                                 "background": True,
                             },
                         )
+                        for idx, target_acc in enumerate(("acc1", "acc1", "acc2", "acc2"))
                     )
-                    cross_jobs.append(res["job_id"])
+                )
+                cross_jobs = [_tool_data(res)["job_id"] for res in submitted_cross]
 
                 cross_done = await asyncio.gather(
                     *(

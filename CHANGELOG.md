@@ -15,6 +15,10 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Add showcase GIFs (`mcp-side-by-side-sync.gif`, `mcp-parallel-fanout.gif`, `mcp-policy-guardrails.gif`), `assets/social-preview.png`, `Updates` section, OS-specific agent config paths, and polished policy tables across `README.md`, `README-TR.md`, and `README-RU.md`.
 - Clarify in `README.md`, `README-TR.md`, and `README-RU.md` scope notes that available models, features, and usage limits depend on your web AI subscription and account tier.
 
+### Fixed
+
+- Submit cross-account background jobs concurrently with a wider stream window (`stream_delay=0.08`) in `test_per_account_limit_two_and_no_global_limit` (`tests/test_jobs_and_concurrency.py`) to avoid Windows CI timing flakiness.
+
 ## [1.0.2] - 2026-12-07
 
 ### Added
