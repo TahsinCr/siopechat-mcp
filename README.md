@@ -16,7 +16,7 @@ Give your coding agents direct, policy-controlled access to your existing WebAI 
 
 ![Live sync between SiopeChat and Claude Code via SiopeChat MCP](assets/mcp-side-by-side-sync.gif)
 
-> **Scope note:** SiopeChat MCP is an independent Model Context Protocol (MCP) server for web chat sessions. It uses your existing browser sessions and requires **no official developer API keys**. Provider web protocols can change without notice; this project is not affiliated with OpenAI, Anthropic, Google, or xAI.
+> **Scope note:** SiopeChat MCP is an independent Model Context Protocol (MCP) server for web chat sessions. It uses your existing browser sessions and requires **no official developer API keys**. Available models, features, and usage limits depend on your web AI subscription and account tier. Provider web protocols can change without notice; this project is not affiliated with OpenAI, Anthropic, Google, or xAI.
 
 [Highlights][features] · [SiopeChat Ecosystem][ecosystem] · [Installation][install] · [Updates][updates] · [Quick Start][quickstart] · [MCP Tools & Resources][tools] · [Access Policy][policy] · [Architecture & Concurrency][architecture] · [Dependencies][dependencies]
 
