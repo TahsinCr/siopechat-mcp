@@ -7,8 +7,12 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-09
+
 ### Changed
 
+- Require `siopechat-backend>=1.3.5,<2` and `webai-provider>=2.2.3,<3` (bringing cross-process SQLite coordination, browser-profile auth deduplication, active-text stream metrics, and Gemini's updated `otAQ7b` field 25 model policy parsing).
+- Add showcase GIFs (`mcp-side-by-side-sync.gif`, `mcp-parallel-fanout.gif`, `mcp-policy-guardrails.gif`), `assets/social-preview.png`, `Updates` section, OS-specific agent config paths, and polished policy tables across `README.md`, `README-TR.md`, and `README-RU.md`.
 - Clarify in `README.md`, `README-TR.md`, and `README-RU.md` scope notes that available models, features, and usage limits depend on your web AI subscription and account tier.
 
 ## [1.0.2] - 2026-12-07
