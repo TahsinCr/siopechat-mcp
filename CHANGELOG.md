@@ -7,6 +7,10 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed
+
+- Update `siopechat-mcp.rb`, `winget.yaml`, and `PKGBUILD` SHA256 checksums for `v1.0.3`.
+
 ## [1.0.3] - 2026-12-09
 
 ### Changed
