@@ -4,6 +4,8 @@
 [![GPL-3.0-only][license-shield]][license]
 [![Sponsor][sponsor-shield]][sponsor-url]
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-tahsincr-siopechat-mcp-93b9edda/badge.svg)](https://www.tensorblock.co/mcp/servers/github-tahsincr-siopechat-mcp-93b9edda)
+
 [English][readme-en] | **Türkçe** | [Русский][readme-ru]
 
 # SiopeChat MCP
