@@ -173,7 +173,6 @@ class SerializerTests(unittest.TestCase):
         self.assertIn("retried safely", unsent["error"]["hint"])
 
     def test_format_error_covers_profile_cdp_remote_os_and_sanitizes_secrets(self) -> None:
-        from webaiprovider.accounts.cdp import DevToolsError
         from webaiprovider.base import Capability
         from webaiprovider.errors import (
             AuthenticationError,
@@ -198,10 +197,6 @@ class SerializerTests(unittest.TestCase):
 
         no_prof = format_error(ProfileNotFoundError(), provider="chatgpt")
         self.assertEqual(no_prof["error"]["code"], "profile_not_found")
-
-        cdp_err = format_error(DevToolsError("Chrome not found"), provider="chatgpt")
-        self.assertEqual(cdp_err["error"]["code"], "cdp_login_error")
-        self.assertEqual(cdp_err["error"]["provider"], "chatgpt")
 
         auth_err = format_error(AuthenticationError("token invalid"), provider="claude")
         self.assertEqual(auth_err["error"]["code"], "session_expired")

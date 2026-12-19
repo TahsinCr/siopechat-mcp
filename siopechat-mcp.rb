@@ -1,7 +1,7 @@
 class SiopechatMcp < Formula
   desc "Standard, token-efficient MCP server for SiopeChat web AI sessions"
   homepage "https://github.com/TahsinCr/siopechat-mcp"
-  url "https://files.pythonhosted.org/packages/source/s/siopechat-mcp/siopechat_mcp-1.0.3.tar.gz"
+  url "https://files.pythonhosted.org/packages/source/s/siopechat-mcp/siopechat_mcp-1.0.4.tar.gz"
   sha256 "e05213d5c00f275a8a43c6c745b555ebf8a4d0b234d21414672bd4bbe4c11258"
   license "GPL-3.0-only"
 

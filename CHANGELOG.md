@@ -7,9 +7,26 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-19
+
 ### Changed
 
-- Update `siopechat-mcp.rb`, `winget.yaml`, and `PKGBUILD` SHA256 checksums for `v1.0.3`.
+- Require `siopechat-backend>=1.4.1,<2` and `webai-provider[browser-auth]>=3.2.3,<4`.
+  - **Architecture & dependencies (`webai-provider` 3.x):** Moves the underlying provider engine, transport, operation/stream pipeline, and browser cookie extraction to the unified C++20/C99 ABI core with the zero-thread A2 async reactor and native `webaiprovider-browser-auth` add-on, dropping the legacy pure-Python dependencies (`browser-cookie3`, `curl-cffi`, `lz4`, `pycryptodomex`, `pywin32`, `shadowcopy`, and `wmi`).
+  - **Model catalogs:** Adds ChatGPT's unified work-mode endpoint (`GET /backend-api/tpp/models/?iim=false&include_icons=false`) with all 12 `-wm` models and 5 typed thinking efforts (`min`, `standard`, `extended`, `xhigh`, `max`) across static catalogs (21 total `ChatGPTModels`), and renames Gemini `56fdd199312815e2` from `HYDROGEN`/`gemini-hydrogen` to `HELIUM`/`gemini-helium` (`Gemini 4 Helium`).
+- Add the provider & quota note to the scope-note section across `README.md`, `README-TR.md`, and `README-RU.md`.
+- Update `siopechat-mcp.rb`, `winget.yaml`, and `PKGBUILD` SHA256 checksums for `v1.0.3` and bump manifests to `1.0.4` (SHA256 values will be refreshed once `v1.0.4` publishes).
+
+### Fixed
+
+- Inherit cross-platform runtime CA bundle discovery from `webai-provider 3.2.2+`, resolving `CURLE_SSL_CACERT_BADFILE` (error 77) in prebuilt wheels.
+- Inherit `webai-provider 3.2.3` browser authentication fixes: RFC 6265 target-host cookie scoping and deduplication across Chromium SQLite, Firefox SQLite, and CDP (preventing Gemini `CookieMismatch` redirects), browser-specific OS keyring lookup inferred from profile paths (fixing `brave-origin` decryption), `SHA256(host_key)` + printable ASCII validation on Chromium `v10`/`v11` cookies, and clean `WP_ERR_PROFILE_DECRYPTION` handling for `v20` App-Bound Encryption cookies.
+- Inherit `siopechat-backend 1.4.1` `GeminiDeepResearchTool` import path fix (`webaiprovider.providers.gemini`).
+- Remove stale `webaiprovider.accounts.cdp.DevToolsError` import/branch in `src/formatting/errors.py` and `tests/test_serializers.py` (CDP/browser errors are now surfaced through `ProfileError` subclasses in `webai-provider 3.x`).
+
+### Notes
+
+- **Provider & quota status:** ChatGPT and Claude consume unified/work-mode quota and share account usage limits; Gemini maintains a separate web quota.
 
 ## [1.0.3] - 2026-12-09
 

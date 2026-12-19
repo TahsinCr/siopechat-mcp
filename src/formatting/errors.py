@@ -14,7 +14,6 @@ from siopechat_backend import (
     UnsupportedFeatureError,
     ValidationError,
 )
-from webaiprovider.accounts.cdp import DevToolsError
 from webaiprovider.errors import (
     AccountPaused,
     AuthenticationError,
@@ -150,16 +149,6 @@ def _format_profile_or_auth_error(
                 f"Try siope_auth(mode='login', provider='{target_prov}') or import cookies via "
                 "siope_auth(mode='manual', ...)."
             ),
-        )
-    if isinstance(exc, DevToolsError):
-        return error_payload(
-            "cdp_login_error",
-            msg,
-            hint=(
-                "Ensure Chrome/Edge/Chromium is installed for interactive login, or use "
-                "siope_auth(mode='manual', cookies_path=...) with exported cookies."
-            ),
-            extra={"provider": target_prov if target_prov != "<provider>" else None},
         )
     return None
 
