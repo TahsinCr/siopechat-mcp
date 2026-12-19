@@ -15,7 +15,7 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   - **Architecture & dependencies (`webai-provider` 3.x):** Moves the underlying provider engine, transport, operation/stream pipeline, and browser cookie extraction to the unified C++20/C99 ABI core with the zero-thread A2 async reactor and native `webaiprovider-browser-auth` add-on, dropping the legacy pure-Python dependencies (`browser-cookie3`, `curl-cffi`, `lz4`, `pycryptodomex`, `pywin32`, `shadowcopy`, and `wmi`).
   - **Model catalogs:** Adds ChatGPT's unified work-mode endpoint (`GET /backend-api/tpp/models/?iim=false&include_icons=false`) with all 12 `-wm` models and 5 typed thinking efforts (`min`, `standard`, `extended`, `xhigh`, `max`) across static catalogs (21 total `ChatGPTModels`), and renames Gemini `56fdd199312815e2` from `HYDROGEN`/`gemini-hydrogen` to `HELIUM`/`gemini-helium` (`Gemini 4 Helium`).
 - Add the provider & quota note to the scope-note section across `README.md`, `README-TR.md`, and `README-RU.md`.
-- Update `siopechat-mcp.rb`, `winget.yaml`, and `PKGBUILD` SHA256 checksums for `v1.0.3` and bump manifests to `1.0.4` (SHA256 values will be refreshed once `v1.0.4` publishes).
+- Bump `siopechat-mcp.rb`, `winget.yaml`, and `PKGBUILD` manifests to `1.0.4` with published `v1.0.4` SHA256 checksums.
 
 ### Fixed
 
