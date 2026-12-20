@@ -76,11 +76,15 @@ Engineered from the ground up to keep coding agent context windows lean and fast
 
 SiopeChat MCP is part of a modular family sharing the same local database, browser sessions, and project structure:
 
-| Component | Role | When to Use It |
+| Component | Role | Status / When to Use It |
 | --- | --- | --- |
+| **SiopeChat Desktop** | Native desktop application | *Future* — graphical desktop client powered by the shared backend |
+| **SiopeChat Mobile** | Mobile application (iOS / Android) | *Future* — on-device client with optional remote server sync |
 | **[SiopeChat][siopechat]** | Split-pane Textual terminal workspace | Daily multi-model chatting, side-by-side comparisons, project work, and research |
-| **[SiopeChat Backend][siopechat-backend]** | UI-agnostic, pure-`asyncio` Python core library | Building your own interface, automation scripts, or bots on top of SiopeChat |
 | **[SiopeChat MCP][repository]** *(this repo)* | Standard, token-efficient Model Context Protocol (MCP) server | Connecting coding agents like Antigravity, Claude Code, Cursor, or Codex directly to your local SiopeChat accounts, chat histories, projects, and Deep Research workflows |
+| **SiopeChat Bridge** | External messaging integrations (Telegram, Discord, `ntfy`) | *Future* — optional bridge for remote chat and scheduled notifications |
+| **SiopeChat Server** | Self-hosted multi-device wrapper (Docker / HTTP + WebSocket) | *Future* — secure remote access and multi-device synchronization |
+| **[SiopeChat Backend][siopechat-backend]** | Shared backend engine & SDKs | Building your own interface, automation scripts, or bots on top of SiopeChat |
 
 All three share the same `siopechat.sqlite3` store and session configuration—an account you connect in the terminal is immediately available to the MCP server, and vice versa.
 

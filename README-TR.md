@@ -76,11 +76,15 @@ Kodlama ajanlarının bağlam penceresini yormadan hızlı ve öngörülebilir y
 
 SiopeChat MCP, aynı yerel veritabanını, hesap oturumlarını ve proje yapısını paylaşan modüler ekosistemin parçasıdır:
 
-| Bileşen | Rolü | Ne Zaman Kullanılır? |
+| Bileşen | Rolü | Durum / Ne Zaman Kullanılır? |
 | --- | --- | --- |
+| **SiopeChat Desktop** | Yerel masaüstü uygulaması | *Gelecekte* — ortak backend ile çalışan grafik arayüz |
+| **SiopeChat Mobile** | Mobil uygulama (iOS / Android) | *Gelecekte* — isteğe bağlı sunucu eşitlemeli mobil istemci |
 | **[SiopeChat][siopechat]** | Bölünmüş panelli Textual terminal çalışma alanı | Günlük çoklu model sohbeti, karşılaştırma, proje yönetimi ve araştırma için |
-| **[SiopeChat Backend][siopechat-backend]** | UI’dan bağımsız, saf `asyncio` Python çekirdek kütüphanesi | Kendi arayüzünü, otomasyonunu veya botunu SiopeChat altyapısıyla geliştirmek için |
 | **[SiopeChat MCP][repository]** *(bu depo)* | Standart, token-verimli Model Context Protocol (MCP) sunucusu | Antigravity, Claude Code, Cursor veya Codex gibi kodlama ajanlarına yerel SiopeChat hesaplarınızı, sohbet geçmişinizi, projelerinizi ve Deep Research akışlarınızı bağlamak için |
+| **SiopeChat Bridge** | Dış mesajlaşma entegrasyonları (Telegram, Discord, `ntfy`) | *Gelecekte* — uzaktan sohbet ve zamanlanmış bildirim köprüsü |
+| **SiopeChat Server** | Çok cihazlı sunucu sarmalayıcı (Docker / HTTP + WebSocket) | *Gelecekte* — güvenli uzak erişim ve cihazlar arası eşitleme |
+| **[SiopeChat Backend][siopechat-backend]** | Ortak backend motoru ve SDK’lar | Kendi arayüzünü, otomasyonunu veya botunu SiopeChat altyapısıyla geliştirmek için |
 
 Üç bileşen de ortak `siopechat.sqlite3` yerel deposunu ve oturum yapılandırmasını kullanır; terminalde bağladığınız bir hesaba MCP sunucusu üzerinden anında erişebilir, MCP üzerinden eklediğiniz hesabı terminalde doğrudan kullanabilirsiniz.
 
