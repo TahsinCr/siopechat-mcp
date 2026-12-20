@@ -14,7 +14,7 @@ Installers:
     InstallerType: msi
     Scope: user
     InstallerUrl: https://github.com/TahsinCr/siopechat-mcp/releases/download/v1.0.5/siopechat-mcp-1.0.5-win-x64.msi
-    InstallerSha256: 5464DB774CEC472CC446E3793E38E6E6637B1C1434E13FB83B4BFE2EAD8CC9C7
+    InstallerSha256: 2E05BCC3C746DB6D6E00F9F7E471D4BA8F5C077A18A7A2517807746FE8E4BAC9
     Commands:
       - siopechat-mcp
 ManifestType: singleton
