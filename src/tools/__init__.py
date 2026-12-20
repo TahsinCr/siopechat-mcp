@@ -1,4 +1,4 @@
-"""Registration of all 8 standard SiopeChat MCP tools."""
+"""Registration of all 9 standard SiopeChat MCP tools."""
 
 from __future__ import annotations
 
@@ -12,11 +12,12 @@ from .chats import siope_chats
 from .files import siope_files
 from .projects import siope_projects
 from .research import siope_research
+from .schedules import siope_schedules
 from .search import siope_search
 
 
 def register_tools(server: MCPServer, *, read_only: bool = False) -> None:
-    """Register the 8 core SiopeChat tools with explicit MCP ToolAnnotations."""
+    """Register the 9 core SiopeChat tools with explicit MCP ToolAnnotations."""
     server.tool(
         name="siope_auth",
         description=(
@@ -111,6 +112,23 @@ def register_tools(server: MCPServer, *, read_only: bool = False) -> None:
         ),
         structured_output=True,
     )(siope_search)
+
+    server.tool(
+        name="siope_schedules",
+        description=(
+            "List, create, update, toggle, or delete scheduled prompts on the shared "
+            "siopechat-daemon, plus configure default missed-run policy ('skip'|'run_once') "
+            "and boot autostart (only after explicit user confirmation)."
+        ),
+        annotations=ToolAnnotations(
+            title="Manage Scheduled Prompts",
+            readOnlyHint=read_only,
+            destructiveHint=not read_only,
+            idempotentHint=False,
+            openWorldHint=True,
+        ),
+        structured_output=True,
+    )(siope_schedules)
 
     server.tool(
         name="siope_research",

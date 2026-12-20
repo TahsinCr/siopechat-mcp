@@ -1,4 +1,4 @@
-"""Structured, secret-safe error translation for SiopeChat MCP tools."""
+"""Structured, secret-safe error translation for SiopeChat MCP tools (v2 RPC-only)."""
 
 from __future__ import annotations
 
@@ -8,32 +8,14 @@ from typing import Any
 
 from siopechat_backend import (
     AccountAuthError,
+    AudioError,
     BackendError,
     DuplicateSessionError,
     NotFoundError,
+    ProfileError,
+    RateLimitedError,
     UnsupportedFeatureError,
     ValidationError,
-)
-from webaiprovider.errors import (
-    AccountPaused,
-    AuthenticationError,
-    ChatRateLimit,
-    FeatureUnavailable,
-    ProfileDatabaseError,
-    ProfileDecryptionError,
-    ProfileDependencyError,
-    ProfileError,
-    ProfileKeyringError,
-    ProfileNotFoundError,
-    ProfilePermissionError,
-    ProfileSessionNotFoundError,
-    ProfileTimeoutError,
-    PromptTooLong,
-    RateLimited,
-    RemoteNotFound,
-    RequestNotSentError,
-    UnsupportedOperationError,
-    WebAIProviderError,
 )
 
 _SECRET_HEADER_RE = re.compile(
@@ -89,7 +71,7 @@ def _format_profile_or_auth_error(
     exc: Exception, msg: str, low: str, target_prov: str
 ) -> dict[str, Any] | None:
     """Match browser profile locks, decryption, missing sessions, or CDP login failures."""
-    if isinstance(exc, ProfilePermissionError) or any(
+    if any(
         tok in low
         for tok in (
             "profile file was denied",
@@ -106,9 +88,7 @@ def _format_profile_or_auth_error(
                 "processes) and retry siope_auth."
             ),
         )
-    if isinstance(exc, ProfileDecryptionError) or any(
-        tok in low for tok in ("could not decrypt", "decrypt", "dpapi", "app-bound")
-    ):
+    if any(tok in low for tok in ("could not decrypt", "decrypt", "dpapi", "app-bound")):
         return error_payload(
             "auth_v20_encrypted",
             msg,
@@ -117,19 +97,19 @@ def _format_profile_or_auth_error(
                 "sign in in the temporary browser window."
             ),
         )
-    if isinstance(exc, ProfileDatabaseError) or "close the browser and try again" in low:
+    if "close the browser and try again" in low:
         return error_payload(
             "auth_profile_locked",
             msg,
             hint="Close the browser completely so its cookie database is unlocked, then retry siope_auth.",
         )
-    if isinstance(exc, (ProfileKeyringError, ProfileTimeoutError)) or "keyring" in low:
+    if "keyring" in low:
         return error_payload(
             getattr(exc, "code", "auth_keyring_error"),
             msg,
             hint=f"Unlock the system keyring or use siope_auth(mode='login', provider='{target_prov}').",
         )
-    if isinstance(exc, (ProfileNotFoundError, ProfileSessionNotFoundError)) or any(
+    if any(
         tok in low
         for tok in ("browser profile was not found", "no active provider session was found")
     ):
@@ -141,7 +121,7 @@ def _format_profile_or_auth_error(
                 "or siope_auth(mode='manual', ...)."
             ),
         )
-    if isinstance(exc, (ProfileDependencyError, ProfileError)):
+    if isinstance(exc, ProfileError):
         return error_payload(
             exc.code,
             msg,
@@ -157,16 +137,10 @@ _SIMPLE_EXCEPTION_MAP: tuple[
     tuple[type[BaseException] | tuple[type[BaseException], ...], str, str | None], ...
 ] = (
     (
-        RemoteNotFound,
+        (NotFoundError, ValidationError, UnsupportedFeatureError, AudioError),
         "",
-        "The remote record no longer exists. Run siope_chats(sync=True) or siope_accounts(action='sync').",
+        None,
     ),
-    (
-        (FeatureUnavailable, UnsupportedOperationError),
-        "",
-        "This account or provider does not support the requested operation or tool.",
-    ),
-    ((NotFoundError, ValidationError, UnsupportedFeatureError, BackendError), "", None),
     (ValueError, "validation_error", None),
     (
         FileNotFoundError,
@@ -189,8 +163,9 @@ def format_error(
     default_code: str = "backend_error",
     provider: str | None = None,
 ) -> dict[str, Any]:
-    """Translate backend, provider, profile, and OS exceptions into concise MCP errors."""
+    """Translate SiopeChat Backend v2 RPC and OS exceptions into concise MCP errors."""
     msg = sanitize_diagnostic(str(exc).strip() or exc.__class__.__name__)
+    low = msg.lower()
     target_prov = provider if provider and provider != "all" else "<provider>"
 
     if isinstance(exc, DuplicateSessionError):
@@ -204,12 +179,10 @@ def format_error(
             extra={"existing_account_key": exc.existing_account_key},
         )
 
-    if (
-        profile_err := _format_profile_or_auth_error(exc, msg, msg.lower(), target_prov)
-    ) is not None:
+    if (profile_err := _format_profile_or_auth_error(exc, msg, low, target_prov)) is not None:
         return profile_err
 
-    if isinstance(exc, RateLimited):
+    if isinstance(exc, RateLimitedError):
         delay = _positive_finite(getattr(exc, "retry_after", None))
         wait_hint = (
             f"Wait {delay:g} seconds before retrying" if delay else "Wait briefly before retrying"
@@ -223,42 +196,45 @@ def format_error(
             extra=extra,
         )
 
-    if isinstance(exc, ChatRateLimit):
+    if isinstance(exc, AccountAuthError):
         return error_payload(
             exc.code,
-            msg,
-            hint=(
-                "This conversation reached its limit. Call siope_ask without chat_id to start a "
-                "new chat (optionally summarize prior context with siope_chats first)."
-            ),
-            extra=_provider_extra(exc, provider),
-        )
-
-    if isinstance(exc, PromptTooLong):
-        return error_payload(
-            exc.code,
-            msg,
-            hint=(
-                "Shorten the prompt, split it into smaller parts, or pass large text/files via "
-                "attachments."
-            ),
-            extra=_provider_extra(exc, provider),
-        )
-
-    if isinstance(exc, (AccountAuthError, AuthenticationError, AccountPaused)):
-        code = exc.code if isinstance(exc, BackendError) else "session_expired"
-        return error_payload(
-            code,
             msg,
             hint="Call siope_accounts(action='verify', account=...) or siope_auth(...) to refresh.",
             extra={"provider": getattr(exc, "provider", None) or provider},
         )
 
-    if isinstance(exc, WebAIProviderError):
-        submitted = getattr(exc, "message_submitted", None)
+    if isinstance(exc, BackendError):
+        detail = (exc.detail_code or "").lower()
+        if "prompt_too_long" in detail or "prompt too long" in low:
+            return error_payload(
+                "prompt_too_long",
+                msg,
+                hint="Shorten the prompt, split it into smaller parts, or pass large text/files via attachments.",
+                extra=_provider_extra(exc, provider),
+            )
+        if "chat_rate_limit" in detail:
+            return error_payload(
+                "chat_rate_limit",
+                msg,
+                hint="This conversation reached its limit. Start a new chat via siope_ask without chat_id.",
+                extra=_provider_extra(exc, provider),
+            )
+        if exc.code == "client_upgrade_required":
+            return error_payload(
+                exc.code,
+                msg,
+                hint="Upgrade siopechat-mcp to match the running siopechat-daemon protocol version.",
+            )
+        if exc.code == "daemon_unavailable":
+            return error_payload(
+                exc.code,
+                msg,
+                hint="siopechat-daemon did not become reachable within 10s. Retry the call shortly.",
+            )
         hint = (
             "The request did not reach the provider and can be retried safely."
-            if isinstance(exc, RequestNotSentError) or submitted is False
+            if exc.message_submitted is False
             else None
         )
         return error_payload(
@@ -270,12 +246,6 @@ def format_error(
 
     for types, code, hint in _SIMPLE_EXCEPTION_MAP:
         if isinstance(exc, types):
-            resolved_code = code or getattr(exc, "code", default_code)
-            extra = (
-                {"provider": provider}
-                if isinstance(exc, (RemoteNotFound, FeatureUnavailable, UnsupportedOperationError))
-                else None
-            )
-            return error_payload(resolved_code, msg, hint=hint, extra=extra)
+            return error_payload(code or getattr(exc, "code", default_code), msg, hint=hint)
 
     return error_payload(default_code, msg)

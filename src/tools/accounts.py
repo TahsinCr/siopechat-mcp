@@ -107,7 +107,20 @@ async def siope_accounts(
                 for a in await backend.accounts.list()
                 if rt.policy.allows("read-only", account=a.key)
             ]
-            return {"accounts": [serialize_account(a, fields=fields) for a in accounts]}
+            out: dict[str, Any] = {
+                "accounts": [serialize_account(a, fields=fields) for a in accounts]
+            }
+            hello = getattr(backend, "server_hello", None)
+            if isinstance(hello, dict) and hello:
+                notice = hello.get("update_notice")
+                daemon_meta: dict[str, Any] = {
+                    "version": hello.get("daemon_version"),
+                    "state": hello.get("state"),
+                }
+                if isinstance(notice, dict) and notice.get("update_available"):
+                    daemon_meta["update_available"] = notice.get("latest_version")
+                out["daemon"] = prune_empty(daemon_meta)
+            return out
 
         if action == "models":
             if account:

@@ -63,13 +63,20 @@ def create_server(
         if resolved_data_dir is None:
             resolved_data_dir = read_global_data_dir(AppPaths.resolve().config_dir)
 
-        async with SiopeBackend.open(resolved_data_dir) as opened:
+        async with SiopeBackend.open(
+            resolved_data_dir,
+            client_name="siopechat-mcp",
+            client_version=__version__,
+            retry_timeout_seconds=10.0,
+        ) as opened:
             ctx_obj = _build_ctx(opened)
             holder["ctx"] = ctx_obj
 
             async def _prewarm() -> None:
-                with contextlib.suppress(Exception):
-                    await opened.accounts.prepare_enabled()
+                prep = getattr(opened.accounts, "prepare_enabled", None)
+                if callable(prep):
+                    with contextlib.suppress(Exception):
+                        await prep()
 
             prewarm_task = asyncio.create_task(_prewarm(), name="siope_prewarm")
             try:
