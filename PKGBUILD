@@ -1,7 +1,7 @@
 # Maintainer: TahsinCr <Tahsincr@outlook.com>
-# Ready for AUR submission (v1.0.4 PyPI sdist).
+# Ready for AUR submission (v1.0.5 PyPI sdist).
 pkgname=siopechat-mcp
-pkgver=1.0.4
+pkgver=1.0.5
 pkgrel=1
 pkgdesc="Standard, token-efficient MCP server for SiopeChat web AI sessions"
 arch=('any')

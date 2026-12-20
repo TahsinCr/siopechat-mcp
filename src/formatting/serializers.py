@@ -121,16 +121,20 @@ def serialize_account(acc: AccountInfo, *, fields: Sequence[str] | None = None) 
 
 def serialize_model(model: ModelInfo, *, fields: Sequence[str] | None = None) -> dict[str, Any]:
     """Serialize compact ModelInfo catalog item."""
-    return project_fields(
-        {
-            "id": model.id,
-            "title": model.title,
-            "provider": model.provider,
-            "default_effort": model.default_effort,
-            "efforts": [e.id for e in model.efforts] if model.efforts else None,
-        },
-        fields,
-    )
+    data: dict[str, Any] = {
+        "id": model.id,
+        "title": model.title,
+        "provider": model.provider,
+        "default_effort": model.default_effort,
+        "efforts": [e.id for e in model.efforts] if model.efforts else None,
+    }
+    if getattr(model, "work_mode", False):
+        data["work_mode"] = True
+    if getattr(model, "supports_temporary", True) is False:
+        data["supports_temporary"] = False
+    if getattr(model, "supports_project_only", True) is False:
+        data["supports_project_only"] = False
+    return project_fields(data, fields)
 
 
 def serialize_chat_summary(
@@ -176,6 +180,9 @@ def serialize_project(
         "account_key": project.account_key,
         "updated_at": project.updated_at,
     }
+    memory_scope = getattr(project, "memory_scope", None)
+    if memory_scope:
+        data["memory_scope"] = memory_scope
     if include_instructions:
         data["instructions"] = project.instructions
     if attachments is not None:

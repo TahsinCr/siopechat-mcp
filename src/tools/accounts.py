@@ -53,6 +53,31 @@ async def siope_accounts(
         bool,
         Field(description="Force remote refresh for action='models'."),
     ] = False,
+    temporary: Annotated[
+        bool,
+        Field(
+            description=(
+                "Filter action='models' to models compatible with temporary chats. "
+                "ChatGPT tip: prefer instant chatmode models (e.g. 'gpt-6-2-instant') to save quota."
+            )
+        ),
+    ] = False,
+    project_only: Annotated[
+        bool,
+        Field(
+            description=(
+                "Filter action='models' to models compatible with project-only memory chats."
+            )
+        ),
+    ] = False,
+    project_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Optional project ID for action='models' to infer project_only filtering from memory_scope."
+            )
+        ),
+    ] = None,
     fields: Annotated[
         list[str] | None,
         Field(description="Optional item keys to keep for token savings."),
@@ -105,8 +130,30 @@ async def siope_accounts(
                     "hint": "Connect an account with siope_auth first (or check siope://policy).",
                 }
 
+            effective_project_only = project_only
+            if project_id and not effective_project_only:
+                proj = await backend.projects.get(project_id)
+                if (
+                    err := rt.policy.check(
+                        "accounts.models",
+                        "read-only",
+                        account=proj.account_key,
+                        project_id=proj.id,
+                    )
+                ) is not None:
+                    return err
+                effective_project_only = bool(
+                    getattr(proj, "project_only", False)
+                    or getattr(proj, "memory_scope", None) == "project_only"
+                )
+
             async def _fetch(key: str) -> Any:
-                return await backend.models.list(key, force_refresh=force_refresh)
+                return await backend.models.list(
+                    key,
+                    force_refresh=force_refresh,
+                    temporary=temporary,
+                    project_only=effective_project_only,
+                )
 
             outcomes = await asyncio.gather(
                 *(_fetch(t.key) for t in targets), return_exceptions=True

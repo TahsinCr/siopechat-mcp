@@ -7,6 +7,20 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-20
+
+### Added
+
+- Add `temporary`, `project_only`, and `project_id` context filters to `siope_accounts(action="models")` (forwarded to `backend.models.list`).
+- Expose `work_mode`, `supports_temporary`, and `supports_project_only` flags in `serialize_model` (only when non-default for token efficiency) and `memory_scope` in `serialize_project`.
+- Add `resolve_model_for_context` in `siope_ask`: rejects explicit incompatible `-wm` models in temporary/project-only chats with a clear `validation_error`, and automatically falls back from configured `default_model` to the highest-version non-mini `instant` chatmode model (e.g. `gpt-6-2-instant`) with a `warnings` entry.
+
+### Changed
+
+- Require `siopechat-backend>=1.4.2,<2` and `webai-provider[browser-auth]>=3.2.5,<4` (bringing ChatGPT `-wm` vs `chatmode` context flags, `ModelsService.filter_for_context`, SQLite `memory_scope` migration v6, and the ChatGPT retry fix).
+- Document the temporary ChatGPT `-wm` vs `chatmode` exception and quota-friendly `instant` model tip in tool descriptions and `README.md`, `README-TR.md`, and `README-RU.md`.
+- Bump `siopechat-mcp.rb`, `winget.yaml`, and `PKGBUILD` manifests to `1.0.5`.
+
 ## [1.0.4] - 2026-12-19
 
 ### Changed

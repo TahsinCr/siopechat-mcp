@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from mcp.server.mcpserver import Context
@@ -53,6 +54,103 @@ def format_fanout_error(
     return err
 
 
+_MODEL_VERSION_RE = re.compile(r"(\d+(?:[.-]\d+)*)")
+
+
+def _parse_model_version(model_id: str) -> tuple[int, ...]:
+    m = _MODEL_VERSION_RE.search(model_id or "")
+    if not m:
+        return ()
+    return tuple(int(part) for part in re.split(r"[.-]", m.group(1)) if part.isdigit())
+
+
+def _is_model_compatible(model: Any, *, temporary: bool, project_only: bool) -> bool:
+    if getattr(model, "work_mode", False):
+        if temporary or project_only:
+            return False
+    if temporary and getattr(model, "supports_temporary", True) is False:
+        return False
+    if project_only and getattr(model, "supports_project_only", True) is False:
+        return False
+    return True
+
+
+def _pick_quota_friendly_model(models: Any, *, temporary: bool, project_only: bool) -> str | None:
+    compatible = [
+        m for m in models if _is_model_compatible(m, temporary=temporary, project_only=project_only)
+    ]
+    if not compatible:
+        return None
+
+    def _score(m: Any) -> tuple[bool, bool, tuple[int, ...], bool]:
+        mid = str(getattr(m, "id", "") or "").lower()
+        is_instant = "instant" in mid
+        is_mini = "mini" in mid
+        return (is_instant and not is_mini, is_instant, _parse_model_version(mid), not is_mini)
+
+    compatible.sort(key=_score, reverse=True)
+    return str(compatible[0].id)
+
+
+async def resolve_model_for_context(
+    backend: Any,
+    *,
+    acc_info: Any,
+    project_id: str | None,
+    temporary: bool,
+    model: str | None,
+    explicit_model: bool,
+) -> tuple[str | None, str | None]:
+    """Validate or auto-switch model for temporary/project-only chats (preferring instant)."""
+    project_only = False
+    if project_id:
+        try:
+            proj = await backend.projects.get(project_id)
+            project_only = bool(
+                getattr(proj, "project_only", False)
+                or getattr(proj, "memory_scope", None) == "project_only"
+            )
+        except Exception:
+            project_only = False
+
+    if not temporary and not project_only:
+        return model, None
+
+    effective_model = model or getattr(acc_info, "default_model", None)
+    if not effective_model:
+        return model, None
+
+    try:
+        catalog = await backend.models.list(acc_info.key)
+    except Exception:
+        return model, None
+
+    entry = next(
+        (m for m in catalog if getattr(m, "id", None) == effective_model),
+        None,
+    )
+    if entry is None:
+        return model, None
+    if _is_model_compatible(entry, temporary=temporary, project_only=project_only):
+        return model, None
+
+    ctx_label = "temporary" if temporary else "project-only"
+    if explicit_model:
+        raise ValueError(
+            f"Model '{effective_model}' is not supported in {ctx_label} chats. "
+            "Use a compatible chatmode model (for ChatGPT, prefer 'gpt-6-2-instant' to save quota)."
+        )
+
+    fallback = _pick_quota_friendly_model(catalog, temporary=temporary, project_only=project_only)
+    if not fallback:
+        return model, None
+    warning = (
+        f"model_switched:{effective_model}->{fallback} "
+        f"(quota-friendly instant fallback for {ctx_label} chat)"
+    )
+    return fallback, warning
+
+
 @dataclass(frozen=True, slots=True)
 class AskParams:
     """Validated parameters shared across foreground, background, and fan-out ask runs."""
@@ -70,6 +168,7 @@ class AskParams:
     include_sources: bool
     include_source_snippets: bool
     tool_timeout: float | None
+    explicit_model: bool = False
 
 
 def resolve_tool(tool: str | None) -> Any:
@@ -164,6 +263,7 @@ async def execute_stream(
     ctx: Context[Any, Any] | None,
     report: bool,
     job: JobRecord | None = None,
+    initial_warnings: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Stream send/edit/retry updates and return compact serialized MCP response payload."""
     backend = app_ctx.backend
@@ -200,7 +300,7 @@ async def execute_stream(
     artifacts: dict[str, Any] = {}
     research = None
     last_message_id: str | None = None
-    warnings: list[str] = []
+    warnings: list[str] = list(initial_warnings)
     tick = 0
     stream_error: str | None = None
 
@@ -286,6 +386,7 @@ def submit_job(
     is_temporary: bool,
     params: AskParams,
     created_new: bool = False,
+    initial_warnings: tuple[str, ...] = (),
 ) -> JobRecord:
     """Schedule a background ask job enforcing per-account concurrency."""
 
@@ -300,6 +401,7 @@ def submit_job(
                 ctx=None,
                 report=False,
                 job=record,
+                initial_warnings=initial_warnings,
             )
         except Exception as exc:
             record.stream_started = False
@@ -469,6 +571,18 @@ async def fanout_targets(
             accounts.setdefault(outcome.key, (account or provider, outcome))
 
     async def _run(acc: Any) -> dict[str, Any] | JobRecord:
+        resolved_model, model_warning = await resolve_model_for_context(
+            backend,
+            acc_info=acc,
+            project_id=params.project_id,
+            temporary=params.temporary,
+            model=params.model,
+            explicit_model=params.explicit_model,
+        )
+        run_params = (
+            replace(params, model=resolved_model) if resolved_model != params.model else params
+        )
+        init_warnings = (model_warning,) if model_warning else ()
         chat = await backend.chats.create(
             acc.key, project_id=params.project_id, temporary=params.temporary
         )
@@ -478,8 +592,9 @@ async def fanout_targets(
                 acc_info=acc,
                 target_chat_id=chat.id,
                 is_temporary=chat.temporary,
-                params=params,
+                params=run_params,
                 created_new=True,
+                initial_warnings=init_warnings,
             )
         try:
             async with app_ctx.jobs.account_slot(acc.key):
@@ -488,9 +603,10 @@ async def fanout_targets(
                     acc_info=acc,
                     target_chat_id=chat.id,
                     is_temporary=chat.temporary,
-                    params=params,
+                    params=run_params,
                     ctx=ctx,
                     report=False,
+                    initial_warnings=init_warnings,
                 )
         except Exception as exc:
             await cleanup_unsubmitted_chat(

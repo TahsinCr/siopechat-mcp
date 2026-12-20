@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
@@ -15,6 +16,7 @@ from ..runtime.ask_runner import (
     execute_stream,
     fanout_targets,
     handle_job_action,
+    resolve_model_for_context,
     resolve_target_chat,
     resolve_tool,
     submit_job,
@@ -69,7 +71,12 @@ async def siope_ask(
     ] = None,
     model: Annotated[
         str | None,
-        Field(description="Model ID (see siope_accounts action='models'); omit for default."),
+        Field(
+            description=(
+                "Model ID (see siope_accounts action='models'); omit for default. "
+                "ChatGPT tip: prefer instant models (e.g. 'gpt-6-2-instant') to save work-mode quota."
+            )
+        ),
     ] = None,
     effort: Annotated[
         str | None,
@@ -127,6 +134,7 @@ async def siope_ask(
     ):
         account = rt.config.default_account
         provider = rt.config.default_provider
+    explicit_model = model is not None
     model = model if model is not None else rt.config.default_model
     effort = effort if effort is not None else rt.config.default_effort
     tool_timeout = tool_timeout if tool_timeout is not None else rt.config.tool_timeout
@@ -184,6 +192,7 @@ async def siope_ask(
         include_sources=include_sources,
         include_source_snippets=include_source_snippets,
         tool_timeout=tool_timeout,
+        explicit_model=explicit_model,
     )
 
     if accounts is not None or providers is not None:
@@ -237,14 +246,35 @@ async def siope_ask(
         created_chat_id = target_chat_id
         created_is_temp = is_temp
 
+        effective_project_id = project_id
+        if effective_project_id is None and chat_id is not None:
+            try:
+                summary = await backend.chats.get_summary(target_chat_id)
+                effective_project_id = getattr(summary, "project_id", None)
+            except Exception:
+                effective_project_id = None
+        resolved_model, model_warning = await resolve_model_for_context(
+            backend,
+            acc_info=acc_info,
+            project_id=effective_project_id,
+            temporary=is_temp,
+            model=params.model,
+            explicit_model=params.explicit_model,
+        )
+        run_params = (
+            replace(params, model=resolved_model) if resolved_model != params.model else params
+        )
+        init_warnings = (model_warning,) if model_warning else ()
+
         if background or wait_seconds is not None:
             rec = submit_job(
                 app_ctx,
                 acc_info=acc_info,
                 target_chat_id=target_chat_id,
                 is_temporary=is_temp,
-                params=params,
+                params=run_params,
                 created_new=created_new,
+                initial_warnings=init_warnings,
             )
             if background:
                 summary_payload = app_ctx.jobs.summarize(rec)
@@ -274,9 +304,10 @@ async def siope_ask(
                 acc_info=acc_info,
                 target_chat_id=target_chat_id,
                 is_temporary=is_temp,
-                params=params,
+                params=run_params,
                 ctx=ctx,
                 report=True,
+                initial_warnings=init_warnings,
             )
     except PolicyDeniedError as exc:
         return exc.payload
