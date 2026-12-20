@@ -12,10 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from _fakes import FakeProviderRegistry
+from _fakes import open_fake_backend
 from mcp.types import Root
-from siopechat_backend import SiopeBackend
-from webaiprovider import WebAIProviderType
 
 from siopechat_mcp.cli import main as cli_main
 from siopechat_mcp.config import (
@@ -45,13 +43,16 @@ def _write_json(path: Path, payload: dict) -> None:
 
 class PolicyAndConfigTests(unittest.IsolatedAsyncioTestCase):
     async def test_strict_read_only_vs_ephemeral_mode(self) -> None:
-        registry = FakeProviderRegistry()
         with tempfile.TemporaryDirectory() as tmp:
-            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
-                await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CHATGPT, {"session": "tok"}, label="main"
+            async with open_fake_backend(tmp) as backend:
+                await backend.accounts.import_cookies(
+                    "chatgpt", [{"name": "session", "value": "tok"}], label="main"
                 )
-                ephemeral_srv = create_server(backend=backend, mode="ephemeral", workspace=tmp)
+                ephemeral_srv = create_server(
+                    backend=backend,  # type: ignore[arg-type]
+                    mode="ephemeral",
+                    workspace=tmp,
+                )
 
                 temp_ok = _tool_data(
                     await ephemeral_srv.call_tool(
@@ -72,18 +73,17 @@ class PolicyAndConfigTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(auth_denied["error"]["code"], "policy_denied")
 
     async def test_layered_config_override_monotonic_policy_and_no_orphan_chats(self) -> None:
-        registry = FakeProviderRegistry()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "backend"
             ws = Path(tmp) / "repo_a"
             ws.mkdir()
 
-            async with SiopeBackend.open(root, provider_factory=registry) as backend:
-                acc_work = await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CHATGPT, {"session": "tok1"}, label="work"
+            async with open_fake_backend(root) as backend:
+                acc_work = await backend.accounts.import_cookies(
+                    "chatgpt", [{"name": "session", "value": "tok1"}], label="work"
                 )
-                acc_pers = await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CLAUDE, {"session": "tok2"}, label="personal"
+                acc_pers = await backend.accounts.import_cookies(
+                    "claude", [{"name": "session", "value": "tok2"}], label="personal"
                 )
                 proj_allowed = await backend.projects.create(acc_work.key, "AllowedProj")
                 proj_ro = await backend.projects.create(acc_work.key, "ReadOnlyProj")
@@ -179,7 +179,6 @@ class PolicyAndConfigTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(reloaded_blocked["error"]["code"], "policy_denied")
 
     async def test_multi_workspace_isolation_and_dynamic_mcp_roots(self) -> None:
-        registry = FakeProviderRegistry()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "backend"
             ws_a = Path(tmp) / "project_alpha"
@@ -192,12 +191,12 @@ class PolicyAndConfigTests(unittest.IsolatedAsyncioTestCase):
                 {"default": "read-write", "accounts": {}},
             )
 
-            async with SiopeBackend.open(root, provider_factory=registry) as backend:
-                await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CHATGPT, {"session": "tok"}, label="main"
+            async with open_fake_backend(root) as backend:
+                await backend.accounts.import_cookies(
+                    "chatgpt", [{"name": "session", "value": "tok"}], label="main"
                 )
-                srv_a = create_server(backend=backend, workspace=ws_a)
-                srv_b = create_server(backend=backend, workspace=ws_b)
+                srv_a = create_server(backend=backend, workspace=ws_a)  # type: ignore[arg-type]
+                srv_b = create_server(backend=backend, workspace=ws_b)  # type: ignore[arg-type]
 
                 res_a = _tool_data(await srv_a.call_tool("siope_ask", {"prompt": "from a"}))
                 res_b = _tool_data(await srv_b.call_tool("siope_ask", {"prompt": "from b"}))
@@ -342,7 +341,6 @@ class PolicyAndConfigTests(unittest.IsolatedAsyncioTestCase):
     async def test_corrupt_policy_fails_closed_home_root_skip_sync_deny_and_default_account(
         self,
     ) -> None:
-        registry = FakeProviderRegistry()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "backend"
             fake_home = Path(tmp) / "home"
@@ -353,12 +351,12 @@ class PolicyAndConfigTests(unittest.IsolatedAsyncioTestCase):
             ws = Path(tmp) / "workspace"
             ws.mkdir()
 
-            async with SiopeBackend.open(root, provider_factory=registry) as backend:
-                acc1 = await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CHATGPT, {"session": "tok1"}, label="first"
+            async with open_fake_backend(root) as backend:
+                acc1 = await backend.accounts.import_cookies(
+                    "chatgpt", [{"name": "session", "value": "tok1"}], label="first"
                 )
-                acc2 = await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CLAUDE, {"session": "tok2"}, label="second"
+                acc2 = await backend.accounts.import_cookies(
+                    "claude", [{"name": "session", "value": "tok2"}], label="second"
                 )
 
                 # 1. Corrupt local policy.json fails closed to `deny` and surfaces error in siope://policy
@@ -422,18 +420,17 @@ class PolicyAndConfigTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(chat_res["chat"]["account_key"], acc2.key)
 
     async def test_job_policy_enforcement_ephemeral_followup_and_resource_allowlist(self) -> None:
-        registry = FakeProviderRegistry()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "backend"
             ws = Path(tmp) / "ws_jobs"
             ws.mkdir()
 
-            async with SiopeBackend.open(root, provider_factory=registry) as backend:
-                acc1 = await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CHATGPT, {"session": "tok1"}, label="first"
+            async with open_fake_backend(root) as backend:
+                acc1 = await backend.accounts.import_cookies(
+                    "chatgpt", [{"name": "session", "value": "tok1"}], label="first"
                 )
-                acc2 = await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CLAUDE, {"session": "tok2"}, label="second"
+                acc2 = await backend.accounts.import_cookies(
+                    "claude", [{"name": "session", "value": "tok2"}], label="second"
                 )
 
                 # 1. Start a temporary chat under ephemeral mode and send a follow-up without temporary=True

@@ -50,15 +50,18 @@ async def _read_single_chat(
     ) is not None:
         return err
 
-    msgs, matched_total = await backend.chats.get_messages(
+    if sync:
+        await backend.chats.sync_chat(chat_id)
+    win = await backend.chats.get_messages(
         chat_id,
         tail=tail,
         head=head,
         from_ordinal=from_ordinal,
         to_ordinal=to_ordinal,
         roles=roles,
-        sync=sync,
     )
+    msgs = list(win.messages)
+    matched_total = len(msgs)
     if sync:
         summary = await backend.chats.get_summary(chat_id)
         if (
@@ -73,14 +76,18 @@ async def _read_single_chat(
             return err
 
     is_filtered = from_ordinal is not None or to_ordinal is not None or bool(roles)
-    chat_total = matched_total
-    omitted = len(msgs) < chat_total
-    has_older = omitted and tail is not None
-    has_newer = omitted and head is not None
-    if is_filtered:
-        last_msgs, chat_total = await backend.chats.get_messages(chat_id, tail=1)
-        has_older = bool(msgs) and msgs[0].ordinal > 0
-        has_newer = bool(msgs and last_msgs) and msgs[-1].ordinal < last_msgs[-1].ordinal
+    needs_tail = is_filtered or head is not None
+    all_tail = await backend.chats.get_messages(chat_id, tail=1) if needs_tail else win
+    has_older = bool(win.has_older) or (is_filtered and bool(msgs) and (msgs[0].ordinal > 0))
+    has_newer = bool(
+        needs_tail
+        and msgs
+        and all_tail.newest_ordinal is not None
+        and msgs[-1].ordinal < all_tail.newest_ordinal
+    )
+    chat_total = (
+        (all_tail.newest_ordinal + 1) if all_tail.newest_ordinal is not None else matched_total
+    )
 
     return prune_empty(
         {
@@ -126,9 +133,9 @@ async def _list_chats(
             err := policy.check("chats.list", "read-only", account=acc.key, project_id=project_id)
         ) is not None:
             return err, acc.provider
-        page = await backend.chats.list(
-            acc.key, project_id=project_id, offset=offset, limit=limit, sync=sync
-        )
+        if sync:
+            await backend.chats.sync_account(acc.key)
+        page = await backend.chats.list(acc.key, project_id=project_id, offset=offset, limit=limit)
         visible = [
             c
             for c in page.items
@@ -158,11 +165,13 @@ async def _list_chats(
     )
     if not targets:
         return {"chats": [], "total": 0, "has_more": False}, None
+    if sync:
+        await asyncio.gather(
+            *(backend.chats.sync_account(a.key) for a in targets),
+            return_exceptions=True,
+        )
     pages = await asyncio.gather(
-        *(
-            backend.chats.list(a.key, project_id=project_id, offset=0, limit=None, sync=sync)
-            for a in targets
-        ),
+        *(backend.chats.list(a.key, project_id=project_id, offset=0, limit=None) for a in targets),
         return_exceptions=True,
     )
     combined = []
@@ -454,7 +463,7 @@ async def siope_chats(
 
         if action == "export":
             out_path = await backend.downloads.export_chat(
-                chat_id, fmt=export_format, destination=destination
+                chat_id, format=export_format, output_name=destination
             )
             return {"chat_id": chat_id, "format": export_format, "path": str(out_path)}
 

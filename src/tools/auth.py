@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
 from pydantic import Field
+from siopechat_backend import BackendError
 
 from ..formatting.errors import error_payload, format_error, sanitize_diagnostic
 from ..formatting.serializers import prune_empty, serialize_account
@@ -63,18 +64,12 @@ async def siope_auth(
 
     try:
         if mode == "login":
-            res = await backend.accounts.auth_with_login(
+            acc = await backend.accounts.auth_login(
                 prov_arg,
                 browser=browser_arg,
-                timeout=timeout,
+                timeout_ms=int(timeout * 1000),
             )
-            return prune_empty(
-                {
-                    "mode": "login",
-                    "added": [serialize_account(a) for a in res.get("added", ())],
-                    "updated": [serialize_account(a) for a in res.get("updated", ())],
-                }
-            )
+            return prune_empty({"mode": "login", "added": [serialize_account(acc)]})
 
         if mode == "manual":
             if not cookies_path or not cookies_path.strip():
@@ -87,7 +82,7 @@ async def siope_auth(
                     "validation_error",
                     "Manual import requires a specific provider ('chatgpt', 'claude', 'gemini', 'grok').",
                 )
-            info = await backend.accounts.add_from_cookies(
+            info = await backend.accounts.import_cookie_file(
                 prov_arg,
                 Path(cookies_path).expanduser(),
                 label=(label or prov_arg).strip() or prov_arg,
@@ -97,19 +92,25 @@ async def siope_auth(
         if mode != "cookies":
             return error_payload("validation_error", f"Unsupported auth mode: {mode}")
 
-        res = await backend.accounts.auth_from_browser(
+        report = await backend.accounts.auth_from_browser(
             prov_arg or "all",
             browser=browser_arg,
-            profile=profile_arg,
+            profile_id=profile_arg,
         )
-        added = [serialize_account(a) for a in res.get("added", ())]
-        updated = [serialize_account(a) for a in res.get("updated", ())]
-        raw_errors = res.get("errors", ())
-        errors = [sanitize_diagnostic(str(error)) for error in raw_errors]
+        added = [serialize_account(a) for a in report.added]
+        updated = [serialize_account(a) for a in report.updated]
+        errors = [sanitize_diagnostic(e.message) for e in report.errors]
         if not added and not updated and errors:
-            first = raw_errors[0]
-            first_exc = first if isinstance(first, Exception) else RuntimeError(errors[0])
-            mapped = format_error(first_exc, default_code="auth_error", provider=prov_arg)
+            first = report.errors[0]
+            mapped = format_error(
+                BackendError(
+                    errors[0],
+                    code=first.code or "auth_error",
+                    provider=first.provider or prov_arg,
+                ),
+                default_code="auth_error",
+                provider=first.provider or prov_arg,
+            )
             mapped["error"]["errors"] = errors
             return prune_empty(mapped)
 

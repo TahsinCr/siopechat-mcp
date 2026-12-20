@@ -6,13 +6,11 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
-from _fakes import FakeProviderRegistry
-from siopechat_backend import SiopeBackend
-from webaiprovider import WebAIProviderType
+from _fakes import open_fake_backend
+from siopechat_backend import AccountInfo, BrowserAuthError, BrowserAuthReport
 
 from siopechat_mcp.server import create_server
 
@@ -25,17 +23,17 @@ def _tool_data(result: Any) -> dict:
 
 class CoreToolsTests(unittest.IsolatedAsyncioTestCase):
     async def test_auth_accounts_ask_parallel_chats_projects_and_search(self) -> None:
-        registry = FakeProviderRegistry(fail_providers={"gemini"})
         with tempfile.TemporaryDirectory() as tmp:
-            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
-                server = create_server(backend=backend)
+            async with open_fake_backend(tmp, fail_providers={"gemini"}) as backend:
+                server = create_server(backend=backend)  # type: ignore[arg-type]
 
-                # Empty accounts -> error with guidance when trying to ask before auth
+                # Empty accounts -> error when trying to ask before auth
                 no_acc = _tool_data(await server.call_tool("siope_ask", {"prompt": "hi"}))
-                self.assertEqual(no_acc["error"]["code"], "no_enabled_accounts")
+                self.assertEqual(no_acc["error"]["code"], "not_found")
+                self.assertIn("no enabled", no_acc["error"]["message"].lower())
 
                 # Default siope_auth() -> cookies mode, default browser, all providers
-                fake_acc = SimpleNamespace(
+                fake_acc = AccountInfo(
                     key="chatgpt:main",
                     provider="chatgpt",
                     label="main",
@@ -43,10 +41,7 @@ class CoreToolsTests(unittest.IsolatedAsyncioTestCase):
                     authenticated=True,
                     requires_verification=False,
                     session_state="authenticated",
-                    reason=None,
                     capabilities=("chat",),
-                    default_model=None,
-                    default_effort=None,
                     auth_method="cookies",
                     auth_browser="chrome",
                     auth_profile="Default",
@@ -54,24 +49,27 @@ class CoreToolsTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(
                     backend.accounts,
                     "auth_from_browser",
-                    new=AsyncMock(return_value={"added": [fake_acc], "updated": [], "errors": []}),
+                    new=AsyncMock(return_value=BrowserAuthReport(added=(fake_acc,))),
                 ) as mock_auth:
                     auth_res = _tool_data(await server.call_tool("siope_auth", {}))
-                mock_auth.assert_awaited_once_with("all", browser=None, profile=None)
+                mock_auth.assert_awaited_once_with("all", browser=None, profile_id=None)
                 self.assertEqual(auth_res["added"][0]["key"], "chatgpt:main")
 
-                for added in ([], [fake_acc]):
+                for added in ((), (fake_acc,)):
                     with patch.object(
                         backend.accounts,
                         "auth_from_browser",
                         new=AsyncMock(
-                            return_value={
-                                "added": added,
-                                "updated": [],
-                                "errors": [
-                                    "Diagnostic\nAuthorization: Bearer fake_sensitive_value"
-                                ],
-                            }
+                            return_value=BrowserAuthReport(
+                                added=added,
+                                errors=(
+                                    BrowserAuthError(
+                                        provider="chatgpt",
+                                        code="profile_error",
+                                        message="Diagnostic\nAuthorization: Bearer fake_sensitive_value",
+                                    ),
+                                ),
+                            )
                         ),
                     ):
                         diagnostics = _tool_data(await server.call_tool("siope_auth", {}))
@@ -82,11 +80,15 @@ class CoreToolsTests(unittest.IsolatedAsyncioTestCase):
                     backend.accounts,
                     "auth_from_browser",
                     new=AsyncMock(
-                        return_value={
-                            "added": [],
-                            "updated": [],
-                            "errors": ["chatgpt (Default): could not decrypt browser cookies"],
-                        }
+                        return_value=BrowserAuthReport(
+                            errors=(
+                                BrowserAuthError(
+                                    provider="chatgpt",
+                                    code="profile_error",
+                                    message="chatgpt (Default): could not decrypt browser cookies",
+                                ),
+                            )
+                        )
                     ),
                 ):
                     v20_res = _tool_data(
@@ -110,11 +112,11 @@ class CoreToolsTests(unittest.IsolatedAsyncioTestCase):
                     )
                 )
                 self.assertEqual(manual_res["added"][0]["key"], "chatgpt:primary")
-                await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CLAUDE, {"sessionKey": "sk-1"}, label="work"
+                await backend.accounts.import_cookies(
+                    "claude", [{"name": "sessionKey", "value": "sk-1"}], label="work"
                 )
-                await backend.accounts.add_from_cookies(
-                    WebAIProviderType.GEMINI, {"__Secure-1PSID": "gem-1"}, label="gem"
+                await backend.accounts.import_cookies(
+                    "gemini", [{"name": "__Secure-1PSID", "value": "gem-1"}], label="gem"
                 )
 
                 # siope_accounts list & parallel models
@@ -283,10 +285,8 @@ class CoreToolsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     proj_detail["project"]["instructions"], "Ultra secret project instructions"
                 )
-                provider = await backend.accounts.provider_for("chatgpt:primary")
                 proj = await backend.projects.get(created_proj["id"])
-                remote_proj = await provider.projects.get(proj.remote_id)
-                remote_proj.title = "Renamed remotely"
+                backend.stage_remote_project_update(proj.id, name="Renamed remotely")
                 refreshed = _tool_data(
                     await server.call_tool(
                         "siope_projects",

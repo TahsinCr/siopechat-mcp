@@ -38,8 +38,8 @@ def _find_artifact(msgs: Any, *, artifact_id: str | None, message_id: str | None
 async def _resolve_chat_artifact(
     backend: Any, chat_id: str, artifact_id: str, message_id: str | None
 ) -> Any | None:
-    msgs, _ = await backend.chats.get_messages(chat_id)
-    return _find_artifact(msgs, artifact_id=artifact_id, message_id=message_id)
+    win = await backend.chats.get_messages(chat_id)
+    return _find_artifact(win.messages, artifact_id=artifact_id, message_id=message_id)
 
 
 async def siope_files(
@@ -139,7 +139,7 @@ async def siope_files(
                 )
                 if err is not None:
                     return err
-            recs = await backend.downloads.list_downloads(
+            recs = await backend.downloads.list(
                 account_key=account_key,
                 chat_id=chat_id,
                 limit=limit if limit is not None else 100,
@@ -169,9 +169,13 @@ async def siope_files(
                 )
                 if err is not None:
                     return err
-                target = await _resolve_chat_artifact(backend, chat_id, artifact_id, message_id)
-                if target is None:
+                art_obj = await _resolve_chat_artifact(backend, chat_id, artifact_id, message_id)
+                if art_obj is None:
                     return error_payload("artifact_not_found", f"Unknown artifact: {artifact_id}")
+                target = art_obj.local_path
+                if not target:
+                    dl_rec = await backend.downloads.download_artifact(chat_id, art_obj.id)
+                    target = dl_rec.path
             preview = await backend.downloads.read_preview(target, max_bytes=max_bytes)
             text = preview.text
             truncated = preview.truncated
@@ -207,7 +211,8 @@ async def siope_files(
             return err
 
         if action == "list_artifacts":
-            msgs, _ = await backend.chats.get_messages(chat_id)
+            win = await backend.chats.get_messages(chat_id)
+            msgs = win.messages
             items: list[dict[str, Any]] = []
             for msg in msgs:
                 if message_id and msg.id != message_id:
@@ -227,7 +232,7 @@ async def siope_files(
             art = await _resolve_chat_artifact(backend, chat_id, artifact_id, message_id)
             if art is None:
                 return error_payload("artifact_not_found", f"Unknown artifact: {artifact_id}")
-            rec = await backend.downloads.download_artifact(chat_id, art, filename=filename)
+            rec = await backend.downloads.download_artifact(chat_id, art.id, filename=filename)
             return {"download": serialize_download(rec)}
 
         if action == "chat_attachments":

@@ -9,9 +9,8 @@ import unittest
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
-from _fakes import FakeProviderRegistry
-from siopechat_backend import MessageRecord, SiopeBackend, StreamUpdate
-from webaiprovider import WebAIProviderType
+from _fakes import open_fake_backend
+from siopechat_backend import BackendError, MessageRecord, StreamUpdate
 
 from siopechat_mcp.runtime.jobs import AskJobManager
 from siopechat_mcp.server import create_server
@@ -53,14 +52,13 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result["status"], result["text"]), ("completed", "completed reply"))
 
     async def test_cancel_queued_followup_keeps_current_chat_stream(self) -> None:
-        registry = FakeProviderRegistry()
         with tempfile.TemporaryDirectory() as tmp:
-            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
-                account = await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CHATGPT, {"session": "tok"}, label="main"
+            async with open_fake_backend(tmp) as backend:
+                account = await backend.accounts.import_cookies(
+                    "chatgpt", [{"name": "session", "value": "tok"}], label="main"
                 )
                 chat = await backend.chats.create(account.key)
-                server = create_server(backend=backend)
+                server = create_server(backend=backend)  # type: ignore[arg-type]
                 first_started = asyncio.Event()
                 second_waiting = asyncio.Event()
                 release = asyncio.Event()
@@ -106,16 +104,15 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(_tool_data(result)["status"], "completed")
 
     async def test_per_account_limit_two_and_no_global_limit(self) -> None:
-        registry = FakeProviderRegistry(stream_delay=0.08)
         with tempfile.TemporaryDirectory() as tmp:
-            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
-                await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CHATGPT, {"session": "tok1"}, label="acc1"
+            async with open_fake_backend(tmp, stream_delay=0.08) as backend:
+                await backend.accounts.import_cookies(
+                    "chatgpt", [{"name": "session", "value": "tok1"}], label="acc1"
                 )
-                await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CLAUDE, {"sessionKey": "tok2"}, label="acc2"
+                await backend.accounts.import_cookies(
+                    "claude", [{"name": "sessionKey", "value": "tok2"}], label="acc2"
                 )
-                server = create_server(backend=backend)
+                server = create_server(backend=backend)  # type: ignore[arg-type]
 
                 # 3 simultaneous jobs on acc1 must peak at 2 active streams on acc1
                 jobs = []
@@ -147,18 +144,10 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(data["status"], "completed")
                     self.assertIn("Echo(same-acc-", data["text"])
 
-                prov1 = next(
-                    p for p in registry.created.values() if str(p.provider_type) == "chatgpt"
-                )
-                self.assertEqual(prov1.peak_streams, 2)
+                self.assertEqual(backend.peak_streams_by_account["chatgpt:acc1"], 2)
 
                 # 2 active on acc1 + 2 active on acc2 = 4 global active simultaneously (no global cap)
-                registry.global_peak_streams = 0
-                prov1.peak_streams = 0
-                prov2 = next(
-                    p for p in registry.created.values() if str(p.provider_type) == "claude"
-                )
-                prov2.peak_streams = 0
+                backend.reset_stream_peaks()
 
                 submitted_cross = await asyncio.gather(
                     *(
@@ -186,21 +175,20 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 )
                 for item in cross_done:
                     self.assertEqual(_tool_data(item)["status"], "completed")
-                self.assertEqual(prov1.peak_streams, 2)
-                self.assertEqual(prov2.peak_streams, 2)
-                self.assertEqual(registry.global_peak_streams, 4)
+                self.assertEqual(backend.peak_streams_by_account["chatgpt:acc1"], 2)
+                self.assertEqual(backend.peak_streams_by_account["claude:acc2"], 2)
+                self.assertEqual(backend.global_peak_streams, 4)
 
     async def test_background_jobs_wait_handoff_and_cancel(self) -> None:
-        registry = FakeProviderRegistry(stream_delay=0.015)
         with tempfile.TemporaryDirectory() as tmp:
-            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
-                await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CHATGPT, {"session": "tok1"}, label="a1"
+            async with open_fake_backend(tmp, stream_delay=0.015) as backend:
+                await backend.accounts.import_cookies(
+                    "chatgpt", [{"name": "session", "value": "tok1"}], label="a1"
                 )
-                await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CLAUDE, {"sessionKey": "tok2"}, label="a2"
+                await backend.accounts.import_cookies(
+                    "claude", [{"name": "sessionKey", "value": "tok2"}], label="a2"
                 )
-                server = create_server(backend=backend)
+                server = create_server(backend=backend)  # type: ignore[arg-type]
 
                 # Multi-target background submission
                 multi = _tool_data(
@@ -260,13 +248,12 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(cancelled["status"], "cancelled")
 
     async def test_edit_retry_batch_read_preferences_and_resources(self) -> None:
-        registry = FakeProviderRegistry()
         with tempfile.TemporaryDirectory() as tmp:
-            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
-                await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CHATGPT, {"session": "tok1"}, label="main"
+            async with open_fake_backend(tmp) as backend:
+                await backend.accounts.import_cookies(
+                    "chatgpt", [{"name": "session", "value": "tok1"}], label="main"
                 )
-                server = create_server(backend=backend)
+                server = create_server(backend=backend)  # type: ignore[arg-type]
 
                 # Account preferences update
                 pref_res = _tool_data(
@@ -315,13 +302,13 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
 
                 # Second chat with multiple turns to verify batch read & has_older/has_newer
                 c2 = await backend.chats.create("chatgpt:main", title="Second Chat")
-                await backend.chats.save_messages(
+                backend.seed_messages(
                     c2.id,
                     [
-                        MessageRecord("m0", c2.id, 10, "user", "u0"),
-                        MessageRecord("m1", c2.id, 11, "assistant", "a0"),
-                        MessageRecord("m2", c2.id, 20, "user", "u1"),
-                        MessageRecord("m3", c2.id, 21, "assistant", "a1"),
+                        MessageRecord("m0", c2.id, 0, "user", "u0"),
+                        MessageRecord("m1", c2.id, 1, "assistant", "a0"),
+                        MessageRecord("m2", c2.id, 2, "user", "u1"),
+                        MessageRecord("m3", c2.id, 3, "assistant", "a1"),
                     ],
                 )
 
@@ -343,10 +330,10 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                         {"action": "read", "chat_id": c2.id, "head": 1, "fields": ["ordinal"]},
                     )
                 )
-                self.assertEqual(head["messages"], [{"ordinal": 10}])
+                self.assertEqual(head["messages"], [{"ordinal": 0}])
                 self.assertFalse(head["has_older"])
                 self.assertTrue(head["has_newer"])
-                self.assertEqual(head["next_from_ordinal"], 11)
+                self.assertEqual(head["next_from_ordinal"], 1)
 
                 # MCP resources: siope://chat/{chat_id}/tail and siope://downloads
                 tail_res = list(await server.read_resource(f"siope://chat/{c2.id}/tail"))
@@ -359,20 +346,17 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(dl_json, {"downloads": []})
 
     async def test_partial_list_isolation_orphan_cleanup_validation_and_multi_wait(self) -> None:
-        from webaiprovider.errors import PromptTooLong
-
-        registry = FakeProviderRegistry(stream_delay=0.015)
         with tempfile.TemporaryDirectory() as tmp:
-            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
-                await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CHATGPT, {"session": "tok1"}, label="ok"
+            async with open_fake_backend(tmp, stream_delay=0.015) as backend:
+                await backend.accounts.import_cookies(
+                    "chatgpt", [{"name": "session", "value": "tok1"}], label="ok"
                 )
-                await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CLAUDE, {"sessionKey": "tok2"}, label="bad"
+                await backend.accounts.import_cookies(
+                    "claude", [{"name": "sessionKey", "value": "tok2"}], label="bad"
                 )
                 c_ok = await backend.chats.create("chatgpt:ok", title="Healthy Chat")
                 p_ok = await backend.projects.create("chatgpt:ok", "Healthy Project")
-                server = create_server(backend=backend)
+                server = create_server(backend=backend)  # type: ignore[arg-type]
 
                 # Parameter validation checks across tools
                 for tool_name, payload in (
@@ -397,7 +381,13 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
 
                 async def _failing_send(chat_id: str, *_args: Any, **_kwargs: Any) -> Any:
                     yield StreamUpdate(kind="error", chat_id=chat_id, error="Prompt too long")
-                    raise PromptTooLong(message_submitted=False, provider="ChatGPT")
+                    raise BackendError(
+                        "Prompt too long",
+                        code="provider_error",
+                        detail_code="prompt_too_long",
+                        message_submitted=False,
+                        provider="ChatGPT",
+                    )
 
                 with patch.object(backend.messages, "send", side_effect=_failing_send):
                     fail_ask = _tool_data(
@@ -423,9 +413,9 @@ class JobsAndConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(fail_ask["error"]["code"], "stream_error")
                 chats_after = await backend.chats.list("chatgpt:ok")
                 (kept,) = (chat for chat in chats_after.items if chat.id != c_ok.id)
-                messages, _ = await backend.chats.get_messages(kept.id)
+                win = await backend.chats.get_messages(kept.id)
                 self.assertEqual(
-                    [message.text for message in messages],
+                    [message.text for message in win.messages],
                     ["keep this", "[chatgpt] Echo(keep this)"],
                 )
                 await backend.chats.delete(kept.id)

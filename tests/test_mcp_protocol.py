@@ -8,9 +8,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from _fakes import FakeProviderRegistry
-from siopechat_backend import SiopeBackend
-from webaiprovider import WebAIProviderType
+from _fakes import open_fake_backend
 
 from siopechat_mcp.cli import build_parser
 from siopechat_mcp.server import create_server
@@ -22,33 +20,33 @@ def _tool_data(result: Any) -> dict:
     return json.loads(result.content[0].text)
 
 
+EXPECTED_TOOLS = {
+    "siope_auth",
+    "siope_accounts",
+    "siope_ask",
+    "siope_chats",
+    "siope_projects",
+    "siope_search",
+    "siope_research",
+    "siope_files",
+    "siope_schedules",
+}
+
+
 class McpProtocolTests(unittest.IsolatedAsyncioTestCase):
     async def test_tools_resources_annotations_and_read_only_enforcement(self) -> None:
-        registry = FakeProviderRegistry()
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
-                await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CHATGPT, {"session": "tok"}, label="main"
+            async with open_fake_backend(tmp) as backend:
+                await backend.accounts.import_cookies(
+                    "chatgpt", [{"name": "session", "value": "tok"}], label="main"
                 )
                 await backend.projects.create("chatgpt:main", "Proj A", instructions="Secret")
 
-                server = create_server(backend=backend, read_only=True)
+                server = create_server(backend=backend, read_only=True)  # type: ignore[arg-type]
 
                 tools = await server.list_tools()
                 names = {t.name for t in tools}
-                self.assertEqual(
-                    names,
-                    {
-                        "siope_auth",
-                        "siope_accounts",
-                        "siope_ask",
-                        "siope_chats",
-                        "siope_projects",
-                        "siope_search",
-                        "siope_research",
-                        "siope_files",
-                    },
-                )
+                self.assertEqual(names, EXPECTED_TOOLS)
                 by_name = {t.name: t for t in tools}
                 for tool in tools:
                     props = (tool.input_schema or {}).get("properties", {})
@@ -125,35 +123,41 @@ class McpProtocolTests(unittest.IsolatedAsyncioTestCase):
             async def list_roots(_context: Any) -> ListRootsResult:
                 return ListRootsResult(roots=[Root(uri=workspace.as_uri())])
 
-            server = create_server(data_dir=Path(tmp) / "data")
-            async with create_client_server_memory_streams() as (
-                (client_read, client_write),
-                (server_read, server_write),
-            ):
-                init_opts = server._lowlevel_server.create_initialization_options()
+            async with open_fake_backend(Path(tmp) / "data") as backend:
+                server = create_server(backend=backend)  # type: ignore[arg-type]
+                async with create_client_server_memory_streams() as (
+                    (client_read, client_write),
+                    (server_read, server_write),
+                ):
+                    init_opts = server._lowlevel_server.create_initialization_options()
 
-                async with anyio.create_task_group() as tg:
-                    tg.start_soon(server._lowlevel_server.run, server_read, server_write, init_opts)
-                    async with ClientSession(
-                        client_read, client_write, list_roots_callback=list_roots
-                    ) as client:
-                        await client.initialize()
-                        listed = await client.list_tools()
-                        self.assertEqual(len(listed.tools), 8)
-                        acc_res = await client.call_tool("siope_accounts", {"action": "list"})
-                        self.assertEqual(acc_res.structured_content, {"accounts": []})
-                        res_read = await client.read_resource("siope://accounts")
-                        self.assertEqual(json.loads(res_read.contents[0].text), {"accounts": []})
-                        (policy_dir / "policy.json").write_text('{"default":"deny"}')
-                        policy = await client.read_resource("siope://policy")
-                        self.assertEqual(
-                            json.loads(policy.contents[0].text)["policy"]["default"], "deny"
+                    async with anyio.create_task_group() as tg:
+                        tg.start_soon(
+                            server._lowlevel_server.run, server_read, server_write, init_opts
                         )
-                        for resource in ("accounts", "downloads"):
-                            with self.subTest(resource=resource):
-                                denied = await client.read_resource(f"siope://{resource}")
-                                self.assertEqual(
-                                    json.loads(denied.contents[0].text)["error"]["code"],
-                                    "policy_denied",
-                                )
-                    await client_write.aclose()
+                        async with ClientSession(
+                            client_read, client_write, list_roots_callback=list_roots
+                        ) as client:
+                            await client.initialize()
+                            listed = await client.list_tools()
+                            self.assertEqual(len(listed.tools), 9)
+                            self.assertEqual({t.name for t in listed.tools}, EXPECTED_TOOLS)
+                            acc_res = await client.call_tool("siope_accounts", {"action": "list"})
+                            self.assertEqual(acc_res.structured_content["accounts"], [])
+                            res_read = await client.read_resource("siope://accounts")
+                            self.assertEqual(
+                                json.loads(res_read.contents[0].text), {"accounts": []}
+                            )
+                            (policy_dir / "policy.json").write_text('{"default":"deny"}')
+                            policy = await client.read_resource("siope://policy")
+                            self.assertEqual(
+                                json.loads(policy.contents[0].text)["policy"]["default"], "deny"
+                            )
+                            for resource in ("accounts", "downloads"):
+                                with self.subTest(resource=resource):
+                                    denied = await client.read_resource(f"siope://{resource}")
+                                    self.assertEqual(
+                                        json.loads(denied.contents[0].text)["error"]["code"],
+                                        "policy_denied",
+                                    )
+                        await client_write.aclose()

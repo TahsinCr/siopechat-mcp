@@ -7,9 +7,7 @@ import tempfile
 import unittest
 from typing import Any
 
-from _fakes import FakeProviderRegistry
-from siopechat_backend import SiopeBackend
-from webaiprovider import WebAIProviderType
+from _fakes import open_fake_backend
 
 from siopechat_mcp.server import create_server
 
@@ -22,13 +20,12 @@ def _tool_data(result: Any) -> dict:
 
 class FilesAndResearchTests(unittest.IsolatedAsyncioTestCase):
     async def test_files_artifact_metadata_download_preview_and_research(self) -> None:
-        registry = FakeProviderRegistry()
         with tempfile.TemporaryDirectory() as tmp:
-            async with SiopeBackend.open(tmp, provider_factory=registry) as backend:
-                await backend.accounts.add_from_cookies(
-                    WebAIProviderType.CHATGPT, {"session": "tok1"}, label="main"
+            async with open_fake_backend(tmp) as backend:
+                await backend.accounts.import_cookies(
+                    "chatgpt", [{"name": "session", "value": "tok1"}], label="main"
                 )
-                server = create_server(backend=backend)
+                server = create_server(backend=backend)  # type: ignore[arg-type]
 
                 ask_res = _tool_data(
                     await server.call_tool(

@@ -191,7 +191,15 @@ async def siope_accounts(
                 ) is not None:
                     return err
                 res = await backend.sync_account(acc.key)
-                return {"synced": {acc.key: res}}
+                return {
+                    "synced": {
+                        acc.key: {
+                            "chats_changed": res.chats_changed,
+                            "projects_synced": res.projects_synced,
+                            "models_synced": res.models_synced,
+                        }
+                    }
+                }
             enabled = [a for a in await backend.accounts.list() if a.enabled]
             allowed = [a for a in enabled if rt.policy.allows("read-write", account=a.key)]
             if not allowed:
@@ -202,9 +210,27 @@ async def siope_accounts(
                 return {"synced": {}}
             if len(allowed) == len(enabled) and rt.policy.cli_cap == "read-write":
                 all_res = await backend.sync_all()
-                return {"synced": all_res}
+                return {
+                    "synced": {
+                        k: {
+                            "chats_changed": v.chats_changed,
+                            "projects_synced": v.projects_synced,
+                            "models_synced": v.models_synced,
+                        }
+                        for k, v in all_res.items()
+                    }
+                }
             synced_pairs = await asyncio.gather(*(backend.sync_account(a.key) for a in allowed))
-            return {"synced": {a.key: res for a, res in zip(allowed, synced_pairs, strict=True)}}
+            return {
+                "synced": {
+                    a.key: {
+                        "chats_changed": res.chats_changed,
+                        "projects_synced": res.projects_synced,
+                        "models_synced": res.models_synced,
+                    }
+                    for a, res in zip(allowed, synced_pairs, strict=True)
+                }
+            }
 
         acc = await backend.accounts.resolve(account or rt.config.default_account)
         resolved_provider = acc.provider
@@ -216,9 +242,9 @@ async def siope_accounts(
             res = await backend.accounts.verify(acc.key)
             return prune_empty(
                 {
-                    "account": serialize_account(res["account"], fields=fields),
-                    "refreshed": bool(res.get("refreshed")),
-                    "method": res.get("method"),
+                    "account": serialize_account(res.account, fields=fields),
+                    "refreshed": bool(res.refreshed),
+                    "method": res.method,
                 }
             )
         if action == "rename":

@@ -134,12 +134,15 @@ def register_resources(server: MCPServer[AppContext], holder: dict[str, AppConte
             )
             if err is not None:
                 return orjson.dumps(err).decode("utf-8")
-            msgs, total = await app_ctx.backend.chats.get_messages(chat_id, tail=10, sync=False)
+            win = await app_ctx.backend.chats.get_messages(chat_id, tail=10)
+            total = (
+                (win.newest_ordinal + 1) if win.newest_ordinal is not None else len(win.messages)
+            )
             payload: dict[str, Any] = prune_empty(
                 {
                     "chat_id": chat_id,
                     "total_messages": total,
-                    "messages": [serialize_message(m) for m in msgs],
+                    "messages": [serialize_message(m) for m in win.messages],
                 }
             )
         except Exception as exc:
@@ -158,7 +161,7 @@ def register_resources(server: MCPServer[AppContext], holder: dict[str, AppConte
         if (err := deny_if_capped(rt.policy, "resource:downloads")) is not None:
             return orjson.dumps(err).decode("utf-8")
         try:
-            recs = await app_ctx.backend.downloads.list_downloads(limit=50)
+            recs = await app_ctx.backend.downloads.list(limit=50)
             visible = await filter_downloads(app_ctx.backend, rt.policy, recs)
             payload: dict[str, Any] = {"downloads": [serialize_download(r) for r in visible]}
         except Exception as exc:

@@ -5,13 +5,18 @@ from __future__ import annotations
 import unittest
 
 from siopechat_backend import (
+    AccountAuthError,
     ArtifactRecord,
+    BackendError,
     DuplicateSessionError,
     MessageRecord,
+    NotFoundError,
     PartRecord,
+    ProfileError,
+    RateLimitedError,
     SourceRecord,
+    UnsupportedFeatureError,
 )
-from webaiprovider.errors import ProfileDecryptionError, ProfilePermissionError
 
 from siopechat_mcp.formatting.errors import format_error
 from siopechat_mcp.formatting.serializers import (
@@ -130,11 +135,11 @@ class SerializerTests(unittest.TestCase):
         self.assertEqual(full_out["sources"][0]["snippet"], "Long snippet text")
 
     def test_format_error_guides_v20_locked_profile_and_duplicates(self) -> None:
-        v20 = format_error(ProfileDecryptionError("could not decrypt"), provider="chatgpt")
+        v20 = format_error(ProfileError("could not decrypt"), provider="chatgpt")
         self.assertEqual(v20["error"]["code"], "auth_v20_encrypted")
         self.assertIn("mode='login'", v20["error"]["hint"])
 
-        locked = format_error(ProfilePermissionError("Access to profile file was denied"))
+        locked = format_error(ProfileError("Access to profile file was denied"))
         self.assertEqual(locked["error"]["code"], "auth_profile_locked")
 
         dup = format_error(DuplicateSessionError("dup", existing_account_key="chatgpt:main"))
@@ -142,70 +147,92 @@ class SerializerTests(unittest.TestCase):
         self.assertEqual(dup["error"]["existing_account_key"], "chatgpt:main")
 
     def test_format_error_handles_rate_chat_prompt_and_unsent_errors(self) -> None:
-        from webaiprovider.errors import (
-            ChatRateLimit,
-            PromptTooLong,
-            RateLimited,
-            RequestNotSentError,
+        rate = format_error(
+            RateLimitedError(
+                "Too many requests",
+                retry_after=45.0,
+                message_submitted=False,
+                provider="Gemini",
+            )
         )
-
-        rate = format_error(RateLimited(45.0, message_submitted=False, provider="Gemini"))
         self.assertEqual(rate["error"]["code"], "rate_limited")
         self.assertEqual(rate["error"]["provider"], "Gemini")
         self.assertEqual(rate["error"]["retry_after"], 45.0)
         self.assertIs(rate["error"]["message_submitted"], False)
         self.assertIn("45 seconds", rate["error"]["hint"])
 
-        chat_lim = format_error(ChatRateLimit(message_submitted=False, provider="Claude"))
+        chat_lim = format_error(
+            BackendError(
+                "Conversation limit reached",
+                code="provider_error",
+                detail_code="chat_rate_limit",
+                message_submitted=False,
+                provider="Claude",
+            )
+        )
         self.assertEqual(chat_lim["error"]["code"], "chat_rate_limit")
         self.assertEqual(chat_lim["error"]["provider"], "Claude")
         self.assertIn("without chat_id", chat_lim["error"]["hint"])
 
-        prompt_lim = format_error(PromptTooLong(message_submitted=False, provider="ChatGPT"))
+        prompt_lim = format_error(
+            BackendError(
+                "Prompt too long",
+                code="provider_error",
+                detail_code="prompt_too_long",
+                message_submitted=False,
+                provider="ChatGPT",
+            )
+        )
         self.assertEqual(prompt_lim["error"]["code"], "prompt_too_long")
         self.assertEqual(prompt_lim["error"]["provider"], "ChatGPT")
         self.assertIn("attachments", prompt_lim["error"]["hint"])
 
-        unsent = format_error(RequestNotSentError("before connect"), provider="grok")
-        self.assertEqual(unsent["error"]["code"], "request_not_sent")
+        unsent = format_error(
+            BackendError(
+                "before connect",
+                code="provider_error",
+                message_submitted=False,
+                provider="grok",
+            )
+        )
+        self.assertEqual(unsent["error"]["code"], "provider_error")
         self.assertEqual(unsent["error"]["provider"], "grok")
         self.assertIs(unsent["error"]["message_submitted"], False)
         self.assertIn("retried safely", unsent["error"]["hint"])
 
     def test_format_error_covers_profile_cdp_remote_os_and_sanitizes_secrets(self) -> None:
-        from webaiprovider.base import Capability
-        from webaiprovider.errors import (
-            AuthenticationError,
-            FeatureUnavailable,
-            ProfileDatabaseError,
-            ProfileKeyringError,
-            ProfileNotFoundError,
-            ProfileSessionNotFoundError,
-            RemoteNotFound,
-        )
-
-        db_err = format_error(ProfileDatabaseError())
+        db_err = format_error(ProfileError("Close the browser and try again"))
         self.assertEqual(db_err["error"]["code"], "auth_profile_locked")
 
-        key_err = format_error(ProfileKeyringError(), provider="claude")
+        key_err = format_error(
+            ProfileError("keyring is locked", code="profile_keyring_error"), provider="claude"
+        )
         self.assertEqual(key_err["error"]["code"], "profile_keyring_error")
         self.assertIn("mode='login'", key_err["error"]["hint"])
 
-        no_sess = format_error(ProfileSessionNotFoundError(), provider="gemini")
+        no_sess = format_error(
+            ProfileError("No active provider session was found", code="profile_session_not_found"),
+            provider="gemini",
+        )
         self.assertEqual(no_sess["error"]["code"], "profile_session_not_found")
         self.assertIn("gemini", no_sess["error"]["hint"])
 
-        no_prof = format_error(ProfileNotFoundError(), provider="chatgpt")
+        no_prof = format_error(
+            ProfileError("Browser profile was not found", code="profile_not_found"),
+            provider="chatgpt",
+        )
         self.assertEqual(no_prof["error"]["code"], "profile_not_found")
 
-        auth_err = format_error(AuthenticationError("token invalid"), provider="claude")
+        auth_err = format_error(
+            AccountAuthError("token invalid", code="session_expired", provider="claude")
+        )
         self.assertEqual(auth_err["error"]["code"], "session_expired")
 
-        not_found = format_error(RemoteNotFound("gone"), provider="chatgpt")
+        not_found = format_error(NotFoundError("gone", code="remote_not_found", provider="chatgpt"))
         self.assertEqual(not_found["error"]["code"], "remote_not_found")
 
         unavail = format_error(
-            FeatureUnavailable(Capability.CHAT_BRANCH, "unsupported"), provider="grok"
+            UnsupportedFeatureError("unsupported", code="feature_unavailable", provider="grok")
         )
         self.assertEqual(unavail["error"]["code"], "feature_unavailable")
 

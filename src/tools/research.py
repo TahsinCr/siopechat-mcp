@@ -52,8 +52,8 @@ async def siope_research(
         return err
     try:
         if action == "status":
-            msgs, _ = await backend.chats.get_messages(chat_id)
-            target = next((m for m in msgs if m.id == message_id), None)
+            win = await backend.chats.get_messages(chat_id)
+            target = next((m for m in win.messages if m.id == message_id), None)
             if target is None:
                 return error_payload("message_not_found", f"Unknown message: {message_id}")
             return prune_empty(
