@@ -21,7 +21,7 @@ Give your coding agents direct, policy-controlled access to your existing WebAI 
 > **Scope note:** SiopeChat MCP is an independent Model Context Protocol (MCP) server for web chat sessions. It uses your existing browser sessions and requires **no official developer API keys**. Available models, features, and usage limits depend on your web AI subscription and account tier. Provider web protocols can change without notice; this project is not affiliated with OpenAI, Anthropic, Google, or xAI.
 >
 > **Provider & quota note:** ChatGPT and Claude consume unified/work-mode quota and share account usage limits; Gemini maintains a separate web quota. As a temporary ChatGPT exception, `-wm` models are unavailable in temporary and project-only chats; prefer `instant` chatmode models (e.g. `gpt-6-2-instant`) to save quota.
->
+
 > **Gemini note:** Google tightened bot checks on Gemini's newer web flow. Because SiopeChat does not run a hidden browser or try to bypass those checks, it uses the established direct web method under the hood. Temporary Gemini chats usually feel fast, while saved chats and follow-ups can occasionally be slower than in a browser or ask you to refresh your login (for example after `code=1097`).
 
 [Highlights][features] · [SiopeChat Ecosystem][ecosystem] · [Installation][install] · [Updates][updates] · [Quick Start][quickstart] · [MCP Tools & Resources][tools] · [Access Policy][policy] · [Architecture & Concurrency][architecture] · [Dependencies][dependencies]

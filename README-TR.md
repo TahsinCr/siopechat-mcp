@@ -21,7 +21,7 @@ Kodlama ajanlarınıza mevcut WebAI hesaplarınıza, sohbet geçmişlerinize, pr
 > **Kapsam notu:** SiopeChat MCP, web sohbet oturumları için bağımsız bir Model Context Protocol (MCP) sunucusudur. Mevcut tarayıcı oturumlarınızı kullanır; **resmî geliştirici API anahtarı gerektirmez**. Kullanılabilen modeller, özellikler ve kullanım sınırları ilgili web AI aboneliğinize ve hesap düzeyinize göre değişiklik gösterir. Sağlayıcı web protokolleri önceden haber verilmeksizin değişebilir; bu proje OpenAI, Anthropic, Google veya xAI ile ilişkili değildir.
 >
 > **Sağlayıcı ve kota notu:** ChatGPT ve Claude birleşik (work-mode) kotasından tüketir ve hesap kullanım sınırlarını paylaşır; Gemini’nin ayrı bir web kotası vardır. Geçici bir ChatGPT istisnası olarak `-wm` modelleri geçici ve yalnızca proje belleği sohbetlerinde kullanılamaz; kotadan tasarruf etmek için `instant` chatmode modellerini (ör. `gpt-6-2-instant`) tercih edin.
->
+
 > **Gemini notu:** Google, Gemini'nin yeni web akışında bot kontrollerini sıkılaştırdı. SiopeChat arka planda gizli tarayıcı çalıştırmadığı ve bu kontrolleri aşmaya çalışmadığı için altta oturmuş eski doğrudan web yöntemini kullanır. Geçici Gemini sohbetleri genelde hızlıdır; kayıtlı sohbetler ve devam mesajları zaman zaman tarayıcıdan daha yavaş dönebilir veya oturum yenileme (ör. `code=1097` sonrası) gerektirebilir.
 
 [Öne Çıkan Özellikler][features] · [SiopeChat Ailesi][ecosystem] · [Kurulum][install] · [Güncelleme][updates] · [Hızlı Başlangıç][quickstart] · [MCP Araçları ve Kaynakları][tools] · [Erişim Politikası][policy] · [Teknik Mimari][architecture] · [Bağımlılıklar][dependencies]
