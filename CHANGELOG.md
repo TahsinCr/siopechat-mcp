@@ -7,6 +7,10 @@ Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed
+
+- Documented upstream Gemini web transport behavior (retained non-browser `StreamGenerate`/`batchexecute` path in `webai-provider` due to newer `BotGuard`/`WAA` browser verification, no headless browser/bypass, occasional slower persistent turns and `code=1097` cookie-rotation errors) across `README.md`, `README-TR.md`, and `README-RU.md`.
+
 ## [1.0.5] - 2026-12-20
 
 ### Added
