@@ -18,6 +18,7 @@ async def siope_accounts(
         Literal[
             "list",
             "models",
+            "browser_profiles",
             "sync",
             "verify",
             "rename",
@@ -28,8 +29,8 @@ async def siope_accounts(
         ],
         Field(
             description=(
-                "'list', 'models' (catalog), 'sync', 'verify', 'rename', 'preferences', "
-                "'enable', 'disable', or 'delete'."
+                "'list', 'models' (catalog), 'browser_profiles', 'sync', 'verify', 'rename', "
+                "'preferences', 'enable', 'disable', or 'delete'."
             )
         ),
     ] = "list",
@@ -78,6 +79,10 @@ async def siope_accounts(
             )
         ),
     ] = None,
+    browser: Annotated[
+        str | None,
+        Field(description="Optional browser filter for action='browser_profiles'."),
+    ] = None,
     fields: Annotated[
         list[str] | None,
         Field(description="Optional item keys to keep for token savings."),
@@ -121,6 +126,25 @@ async def siope_accounts(
                     daemon_meta["update_available"] = notice.get("latest_version")
                 out["daemon"] = prune_empty(daemon_meta)
             return out
+
+        if action == "browser_profiles":
+            browser_arg = browser.strip().lower() if browser and browser.strip() else None
+            profiles = await backend.accounts.list_browser_profiles(browser_arg)
+            return {
+                "profiles": [
+                    prune_empty(
+                        {
+                            "family": p.family,
+                            "browser": p.browser,
+                            "profile_id": p.profile_id,
+                            "profile_name": p.profile_name,
+                            "cookie_backend": p.cookie_backend,
+                            "is_default": p.is_default,
+                        }
+                    )
+                    for p in profiles
+                ]
+            }
 
         if action == "models":
             if account:

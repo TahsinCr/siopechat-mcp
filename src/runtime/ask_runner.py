@@ -24,7 +24,7 @@ from ..formatting.serializers import (
     serialize_research,
     serialize_source,
 )
-from .context import deny_if_capped, resolve_chat_scope, safe_progress
+from .context import deny_if_capped, safe_progress
 from .jobs import JobRecord
 
 _TOOL_MAP: dict[str, Any] = {
@@ -191,7 +191,7 @@ async def resolve_target_chat(
     provider: str | None,
     project_id: str | None,
     temporary: bool,
-) -> tuple[Any, str, bool]:
+) -> tuple[Any, str, bool, str | None]:
     """Enforce scoped policy BEFORE creating or reusing a chat for prompting."""
     if chat_id is not None:
         summary = await backend.chats.get_summary(chat_id)
@@ -209,7 +209,7 @@ async def resolve_target_chat(
             )
         ) is not None:
             raise PolicyDeniedError(err)
-        return acc_info, summary.id, summary.temporary
+        return acc_info, summary.id, summary.temporary, summary.project_id
     acc_info = await resolve_new_account(
         backend,
         policy=policy,
@@ -219,7 +219,7 @@ async def resolve_target_chat(
         temporary=temporary,
     )
     created = await backend.chats.create(acc_info.key, project_id=project_id, temporary=temporary)
-    return acc_info, created.id, temporary
+    return acc_info, created.id, temporary, project_id
 
 
 async def resolve_new_account(
@@ -338,7 +338,7 @@ async def execute_stream(
                 await safe_progress(ctx, float(tick), None, update.progress_message or update.kind)
 
     if stream_error is not None:
-        raise BackendError(stream_error, code="stream_error")
+        raise BackendError(stream_error, code="stream_error", provider=acc_info.provider)
 
     msg = final_msg
     thinking_text: str | None = None
@@ -466,11 +466,17 @@ async def handle_job_action(
                 ) is not None:
                     return err
             return app_ctx.jobs.status(job_id)
-        visible_jobs: list[dict[str, Any]] = []
-        for rec in app_ctx.jobs.list_records():
-            acc_key, proj_id, cid, _ = await _job_scope(app_ctx.backend, rec)
-            if policy.allows("read-only", account=acc_key, project_id=proj_id, chat_id=cid):
-                visible_jobs.append(app_ctx.jobs.summarize(rec))
+        records = app_ctx.jobs.list_records()
+        scopes = (
+            await asyncio.gather(*(_job_scope(app_ctx.backend, rec) for rec in records))
+            if records
+            else ()
+        )
+        visible_jobs: list[dict[str, Any]] = [
+            app_ctx.jobs.summarize(rec)
+            for rec, (acc_key, proj_id, cid, _) in zip(records, scopes, strict=True)
+            if policy.allows("read-only", account=acc_key, project_id=proj_id, chat_id=cid)
+        ]
         return {"jobs": visible_jobs}
 
     if action == "collect":
@@ -510,10 +516,13 @@ async def handle_job_action(
                 return err
         return await app_ctx.jobs.cancel(job_id, backend=app_ctx.backend)
     if chat_id:
-        acc_key, proj_id = await resolve_chat_scope(app_ctx.backend, chat_id)
+        acc_key: str | None = None
+        proj_id: str | None = None
         req_mode = "read-write"
         try:
             summary = await app_ctx.backend.chats.get_summary(chat_id)
+            acc_key = getattr(summary, "account_key", None)
+            proj_id = getattr(summary, "project_id", None)
             if getattr(summary, "temporary", False):
                 req_mode = "ephemeral"
         except Exception:

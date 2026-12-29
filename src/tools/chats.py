@@ -52,17 +52,6 @@ async def _read_single_chat(
 
     if sync:
         await backend.chats.sync_chat(chat_id)
-    win = await backend.chats.get_messages(
-        chat_id,
-        tail=tail,
-        head=head,
-        from_ordinal=from_ordinal,
-        to_ordinal=to_ordinal,
-        roles=roles,
-    )
-    msgs = list(win.messages)
-    matched_total = len(msgs)
-    if sync:
         summary = await backend.chats.get_summary(chat_id)
         if (
             err := policy.check(
@@ -76,18 +65,41 @@ async def _read_single_chat(
             return err
 
     is_filtered = from_ordinal is not None or to_ordinal is not None or bool(roles)
-    needs_tail = is_filtered or head is not None
-    all_tail = await backend.chats.get_messages(chat_id, tail=1) if needs_tail else win
-    has_older = bool(win.has_older) or (is_filtered and bool(msgs) and (msgs[0].ordinal > 0))
-    has_newer = bool(
-        needs_tail
-        and msgs
-        and all_tail.newest_ordinal is not None
-        and msgs[-1].ordinal < all_tail.newest_ordinal
-    )
-    chat_total = (
-        (all_tail.newest_ordinal + 1) if all_tail.newest_ordinal is not None else matched_total
-    )
+    is_full_read = tail is None and head is None and not is_filtered
+    if is_full_read:
+        msgs = list(await backend.chats.get_all_messages(chat_id))
+        matched_total = len(msgs)
+        has_older = False
+        has_newer = False
+        chat_total = matched_total
+    else:
+        win = await backend.chats.get_messages(
+            chat_id,
+            tail=tail,
+            head=head,
+            from_ordinal=from_ordinal,
+            to_ordinal=to_ordinal,
+            roles=roles,
+        )
+        msgs = list(win.messages)
+        matched_total = len(msgs)
+        needs_tail = is_filtered or head is not None
+        all_tail = await backend.chats.get_messages(chat_id, tail=1) if needs_tail else win
+        has_older = bool(win.has_older) or (is_filtered and bool(msgs) and (msgs[0].ordinal > 0))
+        has_newer = bool(
+            needs_tail
+            and msgs
+            and all_tail.newest_ordinal is not None
+            and msgs[-1].ordinal < all_tail.newest_ordinal
+        )
+        if not needs_tail and not win.has_older:
+            chat_total = matched_total
+        else:
+            chat_total = (
+                (all_tail.newest_ordinal + 1)
+                if all_tail.newest_ordinal is not None
+                else matched_total
+            )
 
     return prune_empty(
         {
@@ -170,8 +182,24 @@ async def _list_chats(
             *(backend.chats.sync_account(a.key) for a in targets),
             return_exceptions=True,
         )
+
+    async def _fetch_all_for_account(account_key: str) -> list[Any]:
+        items: list[Any] = []
+        page_offset = 0
+        page_size = 500
+        while True:
+            page = await backend.chats.list(
+                account_key, project_id=project_id, offset=page_offset, limit=page_size
+            )
+            batch = list(page.items)
+            items.extend(batch)
+            if not page.has_more or not batch:
+                break
+            page_offset += len(batch)
+        return items
+
     pages = await asyncio.gather(
-        *(backend.chats.list(a.key, project_id=project_id, offset=0, limit=None) for a in targets),
+        *(_fetch_all_for_account(a.key) for a in targets),
         return_exceptions=True,
     )
     combined = []
@@ -184,7 +212,7 @@ async def _list_chats(
         else:
             combined.extend(
                 c
-                for c in page_or_exc.items
+                for c in page_or_exc
                 if policy.allows(
                     "read-only", account=c.account_key, project_id=c.project_id, chat_id=c.id
                 )
@@ -230,7 +258,12 @@ async def siope_chats(
     ] = None,
     project_id: Annotated[
         str | None,
-        Field(description="Filter by project (list) or target project (create/move)."),
+        Field(
+            description=(
+                "Filter by project (list), target project (create/move), or omit/'none' "
+                "on action='move' to unassign the chat from its project."
+            )
+        ),
     ] = None,
     title: Annotated[
         str | None,
@@ -446,19 +479,22 @@ async def siope_chats(
             return {"chat": serialize_chat_summary(branched, fields=fields)}
 
         if action == "move":
-            if not project_id:
-                return error_payload("validation_error", "project_id is required for move.")
+            target_pid: str | None = (
+                None
+                if project_id is None or project_id.strip().lower() in ("", "none")
+                else project_id.strip()
+            )
             if (
                 err := rt.policy.check(
                     "chats.move",
                     "read-write",
                     account=acc_key,
-                    project_id=project_id,
+                    project_id=target_pid,
                     chat_id=chat_id,
                 )
             ) is not None:
                 return err
-            moved = await backend.chats.move_to_project(chat_id, project_id)
+            moved = await backend.chats.move_to_project(chat_id, target_pid)
             return {"chat": serialize_chat_summary(moved, fields=fields)}
 
         if action == "export":

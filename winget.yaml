@@ -1,21 +1,35 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/microsoft/winget-cli/master/schemas/JSON/manifests/v1.9.0/manifest.singleton.1.9.0.json
-# Winget manifest template (update InstallerSha256 from next release .msi asset and submit to winget-pkgs)
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.28.0.schema.json
+# Winget manifest template (update InstallerSha256 from v1.1.0 release .msi asset and submit to winget-pkgs)
 PackageIdentifier: TahsinCr.SiopeChatMCP
-PackageVersion: 1.0.5
+PackageVersion: 1.1.0
 PackageLocale: en-US
 Publisher: TahsinCr
 PublisherUrl: https://github.com/TahsinCr
+PublisherSupportUrl: https://github.com/TahsinCr/siopechat-mcp/issues
 PackageName: SiopeChat MCP
 PackageUrl: https://github.com/TahsinCr/siopechat-mcp
 License: GPL-3.0-only
-ShortDescription: Standard, token-efficient MCP server for SiopeChat web AI sessions, chats, projects, and Deep Research.
+LicenseUrl: https://github.com/TahsinCr/siopechat-mcp/blob/main/LICENSE
+ShortDescription: Token-efficient MCP server for SiopeChat web AI sessions, chats, and projects.
+Description: Standard, token-efficient Model Context Protocol (MCP) server connecting Antigravity, Claude Code, Cursor, Codex, and Gemini CLI to your local ChatGPT, Claude, Gemini, and Grok web sessions, projects, schedules, and Deep Research via siopechat-daemon.
+Moniker: siopechat-mcp
+Tags:
+  - ai
+  - chatgpt
+  - claude
+  - gemini
+  - grok
+  - mcp
+  - model-context-protocol
+ReleaseNotesUrl: https://github.com/TahsinCr/siopechat-mcp/releases/tag/v1.1.0
 Installers:
   - Architecture: x64
     InstallerType: msi
     Scope: user
-    InstallerUrl: https://github.com/TahsinCr/siopechat-mcp/releases/download/v1.0.5/siopechat-mcp-1.0.5-win-x64.msi
-    InstallerSha256: 2E05BCC3C746DB6D6E00F9F7E471D4BA8F5C077A18A7A2517807746FE8E4BAC9
+    UpgradeBehavior: install
+    InstallerUrl: https://github.com/TahsinCr/siopechat-mcp/releases/download/v1.1.0/siopechat-mcp-1.1.0-win-x64.msi
+    InstallerSha256: "0000000000000000000000000000000000000000000000000000000000000000"
     Commands:
       - siopechat-mcp
 ManifestType: singleton
-ManifestVersion: 1.9.0
+ManifestVersion: 1.28.0

@@ -12,8 +12,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from flowcoord import AsyncKeyedConcurrencyLimiter
-
 from ..formatting.errors import error_payload, format_error
 from ..formatting.serializers import prune_empty
 
@@ -46,17 +44,32 @@ class AskJobManager:
     """Manage background ask jobs and enforce <=2 active chats per account (no global cap)."""
 
     def __init__(self, *, max_per_account: int = MAX_CONCURRENT_CHATS_PER_ACCOUNT) -> None:
-        self._account_limiter: AsyncKeyedConcurrencyLimiter[str] = AsyncKeyedConcurrencyLimiter(
-            max_per_account
-        )
+        self._max_per_account = max(1, max_per_account)
+        self._account_sems: dict[str, tuple[asyncio.Semaphore, int]] = {}
         self._jobs: dict[str, JobRecord] = {}
         self._finished: deque[str] = deque()
 
     @contextlib.asynccontextmanager
     async def account_slot(self, account_key: str) -> AsyncIterator[None]:
         """Acquire one of the 2 concurrent chat slots allowed for `account_key`."""
-        async with self._account_limiter.acquire(account_key):
-            yield
+        entry = self._account_sems.get(account_key)
+        if entry is None:
+            sem = asyncio.Semaphore(self._max_per_account)
+            refs = 1
+        else:
+            sem, refs = entry
+            refs += 1
+        self._account_sems[account_key] = (sem, refs)
+        try:
+            async with sem:
+                yield
+        finally:
+            cur_sem, cur_refs = self._account_sems[account_key]
+            cur_refs -= 1
+            if cur_refs <= 0:
+                self._account_sems.pop(account_key, None)
+            else:
+                self._account_sems[account_key] = (cur_sem, cur_refs)
 
     def get(self, job_id: str) -> JobRecord | None:
         return self._jobs.get(job_id)
@@ -184,4 +197,4 @@ class AskJobManager:
             task.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
-        await self._account_limiter.aclose()
+        self._account_sems.clear()

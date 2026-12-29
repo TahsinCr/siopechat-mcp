@@ -64,9 +64,16 @@ async def siope_auth(
 
     try:
         if mode == "login":
+            if prov_arg == "all":
+                return error_payload(
+                    "validation_error",
+                    "Interactive login requires a specific provider ('chatgpt', 'claude', 'gemini', 'grok').",
+                )
             acc = await backend.accounts.auth_login(
                 prov_arg,
+                label=(label.strip() if isinstance(label, str) and label.strip() else None),
                 browser=browser_arg,
+                profile_id=profile_arg,
                 timeout_ms=int(timeout * 1000),
             )
             return prune_empty({"mode": "login", "added": [serialize_account(acc)]})

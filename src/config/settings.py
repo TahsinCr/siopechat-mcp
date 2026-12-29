@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,7 @@ class McpConfig:
             float(raw_timeout)
             if isinstance(raw_timeout, (int, float))
             and not isinstance(raw_timeout, bool)
+            and math.isfinite(raw_timeout)
             and raw_timeout > 0
             else None
         )

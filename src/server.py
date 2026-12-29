@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -71,20 +69,9 @@ def create_server(
         ) as opened:
             ctx_obj = _build_ctx(opened)
             holder["ctx"] = ctx_obj
-
-            async def _prewarm() -> None:
-                prep = getattr(opened.accounts, "prepare_enabled", None)
-                if callable(prep):
-                    with contextlib.suppress(Exception):
-                        await prep()
-
-            prewarm_task = asyncio.create_task(_prewarm(), name="siope_prewarm")
             try:
                 yield ctx_obj
             finally:
-                if not prewarm_task.done():
-                    prewarm_task.cancel()
-                await asyncio.gather(prewarm_task, return_exceptions=True)
                 await ctx_obj.jobs.aclose()
                 holder.pop("ctx", None)
 

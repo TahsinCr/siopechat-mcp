@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import weakref
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -53,7 +54,9 @@ class PolicyManager:
         self._fixed_workspace = (
             fixed_workspace.expanduser().resolve() if fixed_workspace is not None else None
         )
-        self._cache: dict[Path | None, tuple[tuple[Any, ...], RuntimeSettings]] = {}
+        self._cache: OrderedDict[Path | None, tuple[tuple[Any, ...], RuntimeSettings]] = (
+            OrderedDict()
+        )
         self._session_workspaces: weakref.WeakKeyDictionary[Any, Path | None] = (
             weakref.WeakKeyDictionary()
         )
@@ -81,6 +84,7 @@ class PolicyManager:
         )
         cached = self._cache.get(ws)
         if cached is not None and cached[0] == sig:
+            self._cache.move_to_end(ws)
             return cached[1]
 
         cfg = McpConfig.from_layers(
@@ -98,9 +102,10 @@ class PolicyManager:
             parse_error=" | ".join(parse_errs) if parse_errs else None,
         )
         settings = RuntimeSettings(config=cfg, policy=policy)
-        if len(self._cache) >= 64:
-            self._cache.clear()
+        if len(self._cache) >= 64 and ws not in self._cache:
+            self._cache.popitem(last=False)
         self._cache[ws] = (sig, settings)
+        self._cache.move_to_end(ws)
         return settings
 
     async def resolve_for_ctx(self, ctx: Any | None) -> RuntimeSettings:

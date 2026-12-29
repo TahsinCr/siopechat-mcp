@@ -195,12 +195,13 @@ class _FakeAccountsClient:
         *,
         label: str | None = None,
         browser: str | None = None,
-        timeout_ms: int = 120_000,
+        profile_id: str | None = None,
+        timeout_ms: int = 600_000,
     ) -> AccountInfo:
         del timeout_ms
         prov = provider.strip().lower()
         acc = await self.import_cookies(prov, [{"name": "session", "value": "login"}], label=label)
-        updated = replace(acc, auth_method="login", auth_browser=browser)
+        updated = replace(acc, auth_method="login", auth_browser=browser, auth_profile=profile_id)
         self._b._accounts[updated.key] = updated
         return updated
 

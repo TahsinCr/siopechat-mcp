@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
@@ -81,8 +82,32 @@ async def siope_search(
             account_key=account_key,
             limit=limit,
         )
-        chat_scopes: dict[str, tuple[str | None, str | None]] = {}
-        proj_accounts: dict[str, str | None] = {}
+        unique_cids = list(dict.fromkeys(cid for h in hits if (cid := getattr(h, "chat_id", None))))
+        unique_pids = list(
+            dict.fromkeys(
+                pid
+                for h in hits
+                if not getattr(h, "chat_id", None)
+                and getattr(h, "account_key", None) is None
+                and (
+                    pid := (
+                        h.id
+                        if getattr(h, "kind", None) == "project"
+                        else getattr(h, "project_id", None)
+                    )
+                )
+            )
+        )
+        chat_results, proj_results = await asyncio.gather(
+            asyncio.gather(*(resolve_chat_scope(backend, cid) for cid in unique_cids))
+            if unique_cids
+            else asyncio.sleep(0, result=()),
+            asyncio.gather(*(resolve_project_scope(backend, pid) for pid in unique_pids))
+            if unique_pids
+            else asyncio.sleep(0, result=()),
+        )
+        chat_scopes = dict(zip(unique_cids, chat_results, strict=True))
+        proj_accounts = dict(zip(unique_pids, proj_results, strict=True))
         visible = []
         for hit in hits:
             h_chat = getattr(hit, "chat_id", None)
@@ -93,14 +118,10 @@ async def siope_search(
             )
             h_acc = getattr(hit, "account_key", None)
             if h_chat:
-                if h_chat not in chat_scopes:
-                    chat_scopes[h_chat] = await resolve_chat_scope(backend, h_chat)
                 c_acc, c_proj = chat_scopes[h_chat]
                 h_acc = h_acc or c_acc
                 h_proj = h_proj or c_proj
             elif h_proj and h_acc is None:
-                if h_proj not in proj_accounts:
-                    proj_accounts[h_proj] = await resolve_project_scope(backend, h_proj)
                 h_acc = proj_accounts[h_proj]
             if rt.policy.allows("read-only", account=h_acc, project_id=h_proj, chat_id=h_chat):
                 visible.append(hit)

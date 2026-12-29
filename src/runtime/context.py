@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import math
 from dataclasses import dataclass, field
@@ -74,15 +75,21 @@ async def filter_downloads(
     records: Any,
 ) -> list[Any]:
     """Filter download records against account, project, and chat policies."""
-    chat_scopes: dict[str, tuple[str | None, str | None]] = {}
+    unique_cids = list(
+        dict.fromkeys(cid for rec in records if (cid := getattr(rec, "chat_id", None)))
+    )
+    resolved_scopes = (
+        await asyncio.gather(*(resolve_chat_scope(backend, cid) for cid in unique_cids))
+        if unique_cids
+        else ()
+    )
+    chat_scopes = dict(zip(unique_cids, resolved_scopes, strict=True))
     visible: list[Any] = []
     for rec in records:
         acc_key = getattr(rec, "account_key", None)
         cid = getattr(rec, "chat_id", None)
         proj_id: str | None = None
         if cid:
-            if cid not in chat_scopes:
-                chat_scopes[cid] = await resolve_chat_scope(backend, cid)
             chat_account, proj_id = chat_scopes[cid]
             acc_key = acc_key or chat_account
         if policy.allows("read-only", account=acc_key, project_id=proj_id, chat_id=cid):

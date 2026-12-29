@@ -38,8 +38,8 @@ def _find_artifact(msgs: Any, *, artifact_id: str | None, message_id: str | None
 async def _resolve_chat_artifact(
     backend: Any, chat_id: str, artifact_id: str, message_id: str | None
 ) -> Any | None:
-    win = await backend.chats.get_messages(chat_id)
-    return _find_artifact(win.messages, artifact_id=artifact_id, message_id=message_id)
+    msgs = await backend.chats.get_all_messages(chat_id)
+    return _find_artifact(msgs, artifact_id=artifact_id, message_id=message_id)
 
 
 async def siope_files(
@@ -49,13 +49,14 @@ async def siope_files(
             "download_artifact",
             "read_preview",
             "list_downloads",
+            "remove_download",
             "chat_attachments",
             "download_attachment",
         ],
         Field(
             description=(
                 "'list_artifacts', 'download_artifact', 'read_preview', 'list_downloads', "
-                "'chat_attachments', or 'download_attachment'."
+                "'remove_download', 'chat_attachments', or 'download_attachment'."
             )
         ),
     ] = "list_artifacts",
@@ -83,6 +84,14 @@ async def siope_files(
         str | None,
         Field(description="Optional output filename when downloading."),
     ] = None,
+    download_id: Annotated[
+        str | None,
+        Field(description="Download record ID for action='remove_download'."),
+    ] = None,
+    delete_file: Annotated[
+        bool,
+        Field(description="For action='remove_download': also delete the local file on disk."),
+    ] = True,
     account: Annotated[
         str | None,
         Field(description="Account filter for list_downloads."),
@@ -146,6 +155,37 @@ async def siope_files(
             )
             visible = await filter_downloads(backend, rt.policy, recs)
             return {"downloads": [serialize_download(r) for r in visible]}
+
+        if action == "remove_download":
+            if not download_id or not download_id.strip():
+                return error_payload(
+                    "validation_error", "download_id is required for action='remove_download'."
+                )
+            if (err := rt.policy.check("files.remove_download", "read-write")) is not None:
+                return err
+            recs = await backend.downloads.list(limit=500)
+            target_rec = next((r for r in recs if r.id == download_id), None)
+            if target_rec is not None:
+                rec_acc = getattr(target_rec, "account_key", None)
+                rec_cid = getattr(target_rec, "chat_id", None)
+                if rec_cid:
+                    err, _, _ = await check_chat_access(
+                        backend, rt.policy, "files.remove_download", "read-write", rec_cid
+                    )
+                    if err is not None:
+                        return err
+                elif (
+                    rec_acc
+                    and (
+                        err := rt.policy.check(
+                            "files.remove_download", "read-write", account=rec_acc
+                        )
+                    )
+                    is not None
+                ):
+                    return err
+            removed = await backend.downloads.remove(download_id, delete_file=delete_file)
+            return {"deleted": bool(removed), "download_id": download_id}
 
         if action == "read_preview":
             if path is not None:
@@ -211,8 +251,7 @@ async def siope_files(
             return err
 
         if action == "list_artifacts":
-            win = await backend.chats.get_messages(chat_id)
-            msgs = win.messages
+            msgs = await backend.chats.get_all_messages(chat_id)
             items: list[dict[str, Any]] = []
             for msg in msgs:
                 if message_id and msg.id != message_id:
@@ -247,7 +286,9 @@ async def siope_files(
                 return error_payload(
                     "validation_error", "attachment_name is required for download_attachment."
                 )
-            rec = await backend.downloads.download_user_attachment(chat_id, attachment_name)
+            rec = await backend.downloads.download_user_attachment(
+                chat_id, attachment_name, filename=filename
+            )
             return {"download": serialize_download(rec)}
 
         return error_payload("validation_error", f"Unsupported action: {action}")

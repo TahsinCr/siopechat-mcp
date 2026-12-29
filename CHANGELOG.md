@@ -5,11 +5,32 @@ All notable changes to `siopechat-mcp` are documented here.
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.0] - 2026-12-29
+
+### Added
+
+- Migrated to `siopechat-backend>=2.0.4,<3` (single-instance Rust daemon over IPC, bundling `webai-provider 3.3.2` with removed 10s `/auth login` RPC timeout, 60s slow RPC budget, chunked session cookie validation, companion cookie settle polling, `Network.getAllCookies` fallback, and in-place `DuplicateSession` refresh), dropping the legacy v1 Python dependencies (`flowcoord`, `flowevent`, `flowpipeline`, `webai-provider`, `webaiprovider-browser-auth`).
+- Added `siope_schedules` tool (`list`, `get`, `create`, `update`, `toggle`, `delete`, `set_missed_policy`, `set_autostart`) with full account/project/chat policy isolation, IANA `timezone` support, `.strip()` input validation, `notify` preservation on updates, and model-context validation.
+- Added v2.0.4 parity across existing tools: `siope_chats(action="move")` unassign (`project_id=None/"none"`), `siope_projects(action="create", memory_share=...)`, `siope_accounts(action="browser_profiles")`, `siope_files(action="remove_download", download_id=..., delete_file=...)`, and `filename` forwarding on `download_user_attachment`.
+- Added `auth_browser_not_found` (`WP_BROWSER_BIN`) structured error mapping and guidance in `src/formatting/errors.py`.
+- Added regression test suite `tests/test_v110_fixes_and_parity.py` covering `>500`-message reads/artifacts/research, multi-account pagination past 500, orphan chat prevention, `edit`/`retry` guards, `stream_error` provider preservation, schedule policy isolation, v2.0.4 parity, finite `tool_timeout`, and LRU cache eviction.
 
 ### Changed
 
+- Replaced the undeclared `flowcoord.AsyncKeyedConcurrencyLimiter` import in `src/runtime/jobs.py` with a zero-dependency ref-counted per-account `asyncio.Semaphore` limiter (compatible across Python 3.10–3.15).
+- Hardened Windows MSI build in `.github/workflows/release.yml` and `siopechat-mcp.wxs`: pinned `python-3.13.17-embed-amd64.zip` with SHA256 verification, sourceless `.pyc` compilation, `siopechat-daemon.exe` relocation into `runtime\Lib\site-packages\siopechat_backend\`, `Schedule="afterInstallValidate"`, high compression, and real Windows Named Pipe daemon + `siopechat_backend >= 2.0.4` staging and installed MSI smoke tests.
+- Updated packaging manifests (`siopechat-mcp.rb`, `PKGBUILD`, `winget.yaml`) to `1.1.0`: Homebrew `python@3.13` fallback + `ensurepip`/`venv` check + `--prefer-binary`, Arch `PKGBUILD` `pkgdir` stripping + `arch=('x86_64' 'aarch64')` + license/doc installation, and `winget.yaml` schema `1.28.0`.
+- Upgraded `PolicyManager` cache to `OrderedDict` LRU eviction, parallelized scope lookups in `siope_search`, `filter_downloads`, and `siope_ask(action="status")`, and eliminated duplicate `get_summary` RPCs in `siope_ask`.
 - Documented upstream Gemini web transport behavior (retained non-browser `StreamGenerate`/`batchexecute` path in `webai-provider` due to newer `BotGuard`/`WAA` browser verification, no headless browser/bypass, occasional slower persistent turns and `code=1097` cookie-rotation errors) across `README.md`, `README-TR.md`, and `README-RU.md`.
+
+### Fixed
+
+- Full `siope_chats(action="read")`, `siope_files(list_artifacts / download_artifact / read_preview)`, and `siope_research(action="status")` now call `get_all_messages` instead of window-capped `get_messages`.
+- Multi-account `siope_chats(action="list")` now paginates in 500-item chunks instead of silently truncating at 500.
+- `siope_ask` now validates explicit model compatibility before calling `chats.create` (preventing orphan chats in SQLite) and explicitly rejects unsupported `tool`/`attachments` on `edit`/`retry`.
+- `siope_auth(mode="login")` now rejects `provider="all"` and forwards `profile_id` and `label`.
+- `execute_stream` preserves `provider` on `stream_error` exceptions, and `McpConfig.from_layers` rejects non-finite `tool_timeout` (`NaN`/`inf`).
+- Removed dead v1 `_prewarm` (`prepare_enabled`) startup task in `src/server.py` and silenced `MCPDeprecationWarning (SEP-2577)` on the optional `list_roots()` fallback in `src/config/workspace.py`.
 
 ## [1.0.5] - 2026-12-20
 

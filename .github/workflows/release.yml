@@ -136,7 +136,7 @@ jobs:
           path: dist
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Stage standalone Python runtime + siopechat-mcp
         shell: pwsh
@@ -144,22 +144,87 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $stage = "$PWD\stage"
           $runtime = "$stage\runtime"
+          $embedZip = "$PWD\python-3.13.17-embed-amd64.zip"
+          $expectedSha = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"
           New-Item -ItemType Directory -Force -Path $runtime | Out-Null
-          uv python install 3.12 --install-dir "$stage\py"
-          $pyExe = Get-ChildItem -Path "$stage\py" -Filter "python.exe" -Recurse | Select-Object -First 1
-          $pyRoot = $pyExe.DirectoryName
-          Copy-Item -Path "$pyRoot\*" -Destination $runtime -Recurse -Force
-          Remove-Item -Recurse -Force "$stage\py"
+          Invoke-WebRequest `
+            -Uri "https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip" `
+            -OutFile $embedZip
+          $actualSha = (Get-FileHash -LiteralPath $embedZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha -ne $expectedSha) {
+            throw "Python embeddable zip SHA256 mismatch: expected $expectedSha, got $actualSha"
+          }
+          Expand-Archive -LiteralPath $embedZip -DestinationPath $runtime -Force
+          Remove-Item -LiteralPath $embedZip -Force
+          $pth = @"
+          python313.zip
+          .
+          Lib\site-packages
+          import site
+          "@
+          Set-Content -Path "$runtime\python313._pth" -Value $pth -Encoding Ascii
+          $sitePackages = "$runtime\Lib\site-packages"
+          New-Item -ItemType Directory -Force -Path $sitePackages | Out-Null
           $wheel = (Get-ChildItem -Path "dist\*.whl" | Select-Object -First 1).FullName
-          uv pip install --break-system-packages --python "$runtime\python.exe" $wheel
+          uv pip install --python "$runtime\python.exe" --target $sitePackages --no-compile $wheel
+          # Relocate siopechat-daemon.exe alongside siopechat_backend so find_daemon_binary() resolves it directly.
+          $daemonDst = Join-Path $sitePackages "siopechat_backend\siopechat-daemon.exe"
+          if (-not (Test-Path -LiteralPath $daemonDst)) {
+            $daemonSrc = Get-ChildItem -Path $sitePackages -Recurse -File -Filter "siopechat-daemon.exe" | Select-Object -First 1
+            if (-not $daemonSrc) {
+              throw "siopechat-daemon.exe was not found in staged site-packages!"
+            }
+            Move-Item -LiteralPath $daemonSrc.FullName -Destination $daemonDst -Force
+          }
+          foreach ($extraDir in @("bin", "Scripts")) {
+            $d = Join-Path $sitePackages $extraDir
+            if (Test-Path -LiteralPath $d) {
+              Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+          # Compile site-packages to sourceless .pyc next to each module, dropping .py, __pycache__, and .pdb.
+          & "$runtime\python.exe" -m compileall -b -f -q $sitePackages
+          Get-ChildItem -Path $sitePackages -Recurse -Directory -Filter "__pycache__" |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem -Path $sitePackages -Recurse -File -Filter "*.py" | ForEach-Object {
+            $pyc = [IO.Path]::ChangeExtension($_.FullName, ".pyc")
+            if (Test-Path -LiteralPath $pyc) {
+              Remove-Item -LiteralPath $_.FullName -Force
+            }
+          }
+          Get-ChildItem -Path $sitePackages -Recurse -Include "*.pdb" -File |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+          # Smoke-test sourceless embeddable runtime AND real daemon spawn over Windows Named Pipe.
           & "$runtime\python.exe" -m siopechat_mcp.cli --help
+          $stageProbe = @'
+          import asyncio, pathlib, tempfile
+          import siopechat_mcp.server, siopechat_backend, mcp, orjson, ssl, sqlite3
+          from siopechat_backend._daemon_bin import find_daemon_binary
+
+          db = find_daemon_binary()
+          assert pathlib.Path(db).is_file(), f"missing daemon: {db}"
+          assert tuple(int(x) for x in siopechat_backend.__version__.split(".")[:3]) >= (2, 0, 4), siopechat_backend.__version__
+
+          async def _probe():
+              tmp = tempfile.mkdtemp(prefix="scm-stage-")
+              async with siopechat_backend.SiopeBackend.open(tmp, mock=True, retry_timeout_seconds=10.0) as b:
+                  await b.accounts.list()
+                  await b.schedules.list()
+
+          asyncio.run(_probe())
+          print("EMBED_MCP_OK", db)
+          '@
+          & "$runtime\python.exe" -c $stageProbe
+          Get-Process -Name 'siopechat-daemon' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path "$stage\bin" | Out-Null
           $cmd = @"
           @echo off
-          if not defined SIOPECHAT_MCP_INSTALL_METHOD set SIOPECHAT_MCP_INSTALL_METHOD=msi
+          if not defined SIOPECHAT_MCP_INSTALL_METHOD set "SIOPECHAT_MCP_INSTALL_METHOD=msi"
           "%~dp0..\runtime\python.exe" -m siopechat_mcp.cli %*
           "@
           Set-Content -Path "$stage\bin\siopechat-mcp.cmd" -Value $cmd -Encoding Ascii
+          $count = (Get-ChildItem -Path $stage -Recurse -File).Count
+          Write-Host "Staged MSI payload file count: $count"
 
       - name: Install WiX Toolset and build MSI
         shell: pwsh
@@ -177,6 +242,44 @@ jobs:
             -d Version=$msiVer `
             -d StageDir="$PWD\stage" `
             -o "msi-out\siopechat-mcp-$($env:PKG_VERSION)-win-x64.msi"
+
+      - name: Smoke-test installed MSI and Named Pipe daemon
+        shell: pwsh
+        env:
+          PKG_VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $installRoot = Join-Path $env:LOCALAPPDATA "Programs\SiopeChatMCP"
+          $pyExe = Join-Path $installRoot "runtime\python.exe"
+          $cmdExe = Join-Path $installRoot "bin\siopechat-mcp.cmd"
+          $newMsi = "$PWD\msi-out\siopechat-mcp-$($env:PKG_VERSION)-win-x64.msi"
+          $pFresh = Start-Process msiexec.exe -ArgumentList @('/i', "`"$newMsi`"", '/qn', '/norestart', '/l*v', "`"$PWD\msi-fresh.log`"") -Wait -PassThru -NoNewWindow
+          if ($pFresh.ExitCode -ne 0) { Get-Content "$PWD\msi-fresh.log" -Tail 80; throw "Fresh MSI install failed: $($pFresh.ExitCode)" }
+          & $cmdExe --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "siopechat-mcp.cmd --help failed: $LASTEXITCODE" }
+          $installedProbe = @'
+          import asyncio, pathlib, sys, tempfile
+          assert sys.version_info[:2] == (3, 13), sys.version
+          import siopechat_mcp.server, siopechat_backend
+          from siopechat_backend._daemon_bin import find_daemon_binary
+
+          db = find_daemon_binary()
+          assert pathlib.Path(db).is_file(), f"missing daemon: {db}"
+          assert tuple(int(x) for x in siopechat_backend.__version__.split(".")[:3]) >= (2, 0, 4), siopechat_backend.__version__
+
+          async def _probe():
+              tmp = tempfile.mkdtemp(prefix="scm-msi-")
+              async with siopechat_backend.SiopeBackend.open(tmp, mock=True, retry_timeout_seconds=10.0) as b:
+                  await b.accounts.list()
+                  await b.schedules.list()
+
+          asyncio.run(_probe())
+          print("MSI_MCP_OK", sys.version, db)
+          '@
+          & $pyExe -c $installedProbe
+          if ($LASTEXITCODE -ne 0) { throw "Installed MSI runtime probe failed: $LASTEXITCODE" }
+          Get-Process -Name 'siopechat-daemon' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Process msiexec.exe -ArgumentList @('/x', "`"$newMsi`"", '/qn', '/norestart') -Wait -PassThru -NoNewWindow | Out-Null
 
       - name: Upload Windows MSI
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -225,7 +328,7 @@ jobs:
           path: release-assets
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@153bb8e04406b158c6c84fc1615b65b24149a1fe # v2.6.1
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           generate_release_notes: true
           files: release-assets/*

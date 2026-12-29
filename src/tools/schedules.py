@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
@@ -9,7 +10,14 @@ from pydantic import Field
 
 from ..formatting.errors import error_payload, format_error
 from ..formatting.serializers import prune_empty
-from ..runtime.context import deny_if_capped, get_app_context, get_runtime_settings
+from ..runtime.ask_runner import resolve_model_for_context
+from ..runtime.context import (
+    check_chat_access,
+    deny_if_capped,
+    get_app_context,
+    get_runtime_settings,
+    resolve_chat_scope,
+)
 
 
 def _serialize_schedule(s: Any) -> dict[str, Any]:
@@ -39,6 +47,7 @@ async def siope_schedules(
     action: Annotated[
         Literal[
             "list",
+            "get",
             "create",
             "update",
             "delete",
@@ -48,8 +57,9 @@ async def siope_schedules(
         ],
         Field(
             description=(
-                "Operation to perform: 'list', 'create', 'update', 'delete', 'toggle' (enable/disable), "
-                "'set_autostart' (system boot service), or 'set_missed_policy' (global default)."
+                "Operation to perform: 'list', 'get', 'create', 'update', 'delete', 'toggle' "
+                "(enable/disable), 'set_autostart' (system boot service), or 'set_missed_policy' "
+                "(global default)."
             )
         ),
     ] = "list",
@@ -79,6 +89,10 @@ async def siope_schedules(
                 "(e.g. '2026-12-25T09:00:00Z') or 5-field cron for 'cron' (e.g. '0 9 * * *')."
             )
         ),
+    ] = None,
+    timezone: Annotated[
+        str | None,
+        Field(description="Optional IANA timezone (e.g. 'Europe/Istanbul', 'UTC') for cron runs."),
     ] = None,
     prompt: Annotated[
         str | None,
@@ -118,16 +132,21 @@ async def siope_schedules(
         Field(description="Boolean target for action='toggle' or action='set_autostart'."),
     ] = None,
     notify: Annotated[
-        bool,
-        Field(description="Whether to emit a desktop notification when the schedule fires."),
-    ] = True,
+        bool | None,
+        Field(
+            description=(
+                "Whether to emit a desktop notification when the schedule fires "
+                "(defaults to True on create; omit on update to keep existing value)."
+            )
+        ),
+    ] = None,
     ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """Manage scheduled prompts, missed-run defaults, and daemon boot autostart."""
     app_ctx = get_app_context(ctx)
     rt = await get_runtime_settings(app_ctx, ctx)
-    required_op = "schedules.list" if action == "list" else f"schedules.{action}"
-    if action == "list":
+    required_op = f"schedules.{action}"
+    if action in ("list", "get"):
         if (err := rt.policy.check(required_op, "read-only")) is not None:
             return err
     elif (err := deny_if_capped(rt.policy, required_op)) is not None:
@@ -137,12 +156,51 @@ async def siope_schedules(
     try:
         if action == "list":
             items = await backend.schedules.list()
+            unique_cids = list(
+                dict.fromkeys(cid for s in items if (cid := getattr(s, "chat_id", None)))
+            )
+            scopes = (
+                await asyncio.gather(*(resolve_chat_scope(backend, cid) for cid in unique_cids))
+                if unique_cids
+                else ()
+            )
+            chat_scopes = dict(zip(unique_cids, scopes, strict=True))
+            visible = []
+            for s in items:
+                s_acc = s.account_key
+                s_proj: str | None = None
+                if s.chat_id:
+                    c_acc, s_proj = chat_scopes[s.chat_id]
+                    s_acc = s_acc or c_acc
+                if rt.policy.allows(
+                    "read-only", account=s_acc, project_id=s_proj, chat_id=s.chat_id
+                ):
+                    visible.append(s)
             settings = await backend.settings.get()
             return {
-                "schedules": [_serialize_schedule(s) for s in items],
+                "schedules": [_serialize_schedule(s) for s in visible],
                 "default_missed_policy": settings.default_misfire_policy,
                 "autostart_enabled": settings.daemon_start_on_boot,
             }
+
+        if action == "get":
+            if not schedule_id:
+                return error_payload(
+                    "validation_error", "schedule_id is required for action='get'."
+                )
+            rec = await backend.schedules.get(schedule_id)
+            s_acc = rec.account_key
+            s_proj = None
+            if rec.chat_id:
+                c_acc, s_proj = await resolve_chat_scope(backend, rec.chat_id)
+                s_acc = s_acc or c_acc
+            if (
+                err := rt.policy.check(
+                    required_op, "read-only", account=s_acc, project_id=s_proj, chat_id=rec.chat_id
+                )
+            ) is not None:
+                return err
+            return {"schedule": _serialize_schedule(rec)}
 
         if (err := rt.policy.check(required_op, "read-write")) is not None:
             return err
@@ -162,28 +220,66 @@ async def siope_schedules(
             return {"default_missed_policy": missed_policy}
 
         if action == "create":
-            if not title or not when or not prompt:
+            clean_title = title.strip() if isinstance(title, str) else ""
+            clean_when = when.strip() if isinstance(when, str) else ""
+            clean_prompt = prompt.strip() if isinstance(prompt, str) else ""
+            if not clean_title or not clean_when or not clean_prompt:
                 return error_payload(
                     "validation_error",
-                    "action='create' requires title, when, and prompt.",
+                    "action='create' requires non-empty title, when, and prompt.",
                 )
+            acc_obj: Any = None
             acc_key: str | None = None
-            if account:
-                acc = await backend.accounts.resolve(account)
-                acc_key = acc.key
-                if (err := rt.policy.check(required_op, "read-write", account=acc_key)) is not None:
+            proj_id: str | None = None
+            if chat_id:
+                err, c_acc, proj_id = await check_chat_access(
+                    backend, rt.policy, required_op, "read-write", chat_id
+                )
+                if err is not None:
                     return err
+                acc_key = c_acc
+            if account:
+                acc_obj = await backend.accounts.resolve(account)
+                acc_key = acc_obj.key
+                if (
+                    err := rt.policy.check(
+                        required_op,
+                        "read-write",
+                        account=acc_key,
+                        project_id=proj_id,
+                        chat_id=chat_id,
+                    )
+                ) is not None:
+                    return err
+            elif acc_key:
+                try:
+                    acc_obj = await backend.accounts.get(acc_key)
+                except Exception:
+                    acc_obj = None
+            resolved_model = model
+            if acc_obj is not None and model is not None:
+                resolved_model, _ = await resolve_model_for_context(
+                    backend,
+                    acc_info=acc_obj,
+                    project_id=proj_id,
+                    temporary=False,
+                    model=model,
+                    explicit_model=True,
+                )
             rec = await backend.schedules.create(
-                title,
-                when,
+                clean_title,
+                clean_when,
                 kind=kind or "once",
+                timezone=timezone.strip()
+                if isinstance(timezone, str) and timezone.strip()
+                else None,
                 misfire_policy=missed_policy,
                 account_key=acc_key,
                 chat_id=chat_id,
-                model=model,
+                model=resolved_model,
                 effort=effort,
-                prompt=prompt,
-                notify=notify,
+                prompt=clean_prompt,
+                notify=True if notify is None else notify,
             )
             settings = await backend.settings.get()
             out: dict[str, Any] = {
@@ -203,6 +299,23 @@ async def siope_schedules(
                 "validation_error", f"schedule_id is required for action={action}."
             )
 
+        existing = await backend.schedules.get(schedule_id)
+        ex_acc = existing.account_key
+        ex_proj = None
+        if existing.chat_id:
+            c_acc, ex_proj = await resolve_chat_scope(backend, existing.chat_id)
+            ex_acc = ex_acc or c_acc
+        if (
+            err := rt.policy.check(
+                required_op,
+                "read-write",
+                account=ex_acc,
+                project_id=ex_proj,
+                chat_id=existing.chat_id,
+            )
+        ) is not None:
+            return err
+
         if action == "delete":
             deleted = await backend.schedules.delete(schedule_id)
             return {"deleted": deleted, "id": schedule_id}
@@ -216,30 +329,78 @@ async def siope_schedules(
         # action == "update"
         fields: dict[str, Any] = {}
         if title is not None:
-            fields["name"] = title
+            clean_title = title.strip()
+            if not clean_title:
+                return error_payload("validation_error", "title cannot be empty.")
+            fields["name"] = clean_title
         if kind is not None:
             fields["kind"] = kind
         if when is not None:
-            fields["expr"] = when
+            clean_when = when.strip()
+            if not clean_when:
+                return error_payload("validation_error", "when cannot be empty.")
+            fields["expr"] = clean_when
+        if timezone is not None:
+            clean_tz = timezone.strip()
+            if not clean_tz:
+                return error_payload("validation_error", "timezone cannot be empty.")
+            fields["timezone"] = clean_tz
         if prompt is not None:
-            fields["prompt"] = prompt
+            clean_prompt = prompt.strip()
+            if not clean_prompt:
+                return error_payload("validation_error", "prompt cannot be empty.")
+            fields["prompt"] = clean_prompt
+        target_acc_key = ex_acc
+        target_proj_id = ex_proj
+        if chat_id is not None:
+            err, c_acc, c_proj = await check_chat_access(
+                backend, rt.policy, required_op, "read-write", chat_id
+            )
+            if err is not None:
+                return err
+            target_acc_key = c_acc or target_acc_key
+            target_proj_id = c_proj
+            fields["chat_id"] = chat_id
+        acc_obj = None
         if account is not None:
-            resolved_acc_key = (await backend.accounts.resolve(account)).key
+            acc_obj = await backend.accounts.resolve(account)
+            target_acc_key = acc_obj.key
             if (
-                err := rt.policy.check(required_op, "read-write", account=resolved_acc_key)
+                err := rt.policy.check(
+                    required_op,
+                    "read-write",
+                    account=target_acc_key,
+                    project_id=target_proj_id,
+                    chat_id=chat_id or existing.chat_id,
+                )
             ) is not None:
                 return err
-            fields["account_key"] = resolved_acc_key
-        if chat_id is not None:
-            fields["chat_id"] = chat_id
+            fields["account_key"] = target_acc_key
         if model is not None:
-            fields["model"] = model
+            if acc_obj is None and target_acc_key:
+                try:
+                    acc_obj = await backend.accounts.get(target_acc_key)
+                except Exception:
+                    acc_obj = None
+            resolved_model = model
+            if acc_obj is not None:
+                resolved_model, _ = await resolve_model_for_context(
+                    backend,
+                    acc_info=acc_obj,
+                    project_id=target_proj_id,
+                    temporary=False,
+                    model=model,
+                    explicit_model=True,
+                )
+            fields["model"] = resolved_model
         if effort is not None:
             fields["effort"] = effort
         if missed_policy is not None:
             fields["misfire_policy"] = missed_policy
         if enabled is not None:
             fields["enabled"] = enabled
+        if notify is not None:
+            fields["notify"] = notify
         rec = await backend.schedules.update(schedule_id, **fields)
         return {"schedule": _serialize_schedule(rec)}
     except Exception as exc:

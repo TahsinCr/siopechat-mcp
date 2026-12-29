@@ -37,8 +37,8 @@ def register_tools(server: MCPServer, *, read_only: bool = False) -> None:
     server.tool(
         name="siope_accounts",
         description=(
-            "Manage accounts, fetch parallel model catalogs, save default model/effort preferences, "
-            "verify freshness, or trigger metadata sync (models, projects, chat list)."
+            "Manage accounts, fetch parallel model catalogs, list browser profiles, save default "
+            "model/effort preferences, verify freshness, or trigger metadata sync (models, projects, chat list)."
         ),
         annotations=ToolAnnotations(
             title="Manage SiopeChat Accounts & Models",
@@ -116,7 +116,7 @@ def register_tools(server: MCPServer, *, read_only: bool = False) -> None:
     server.tool(
         name="siope_schedules",
         description=(
-            "List, create, update, toggle, or delete scheduled prompts on the shared "
+            "List, get, create, update, toggle, or delete scheduled prompts on the shared "
             "siopechat-daemon, plus configure default missed-run policy ('skip'|'run_once') "
             "and boot autostart (only after explicit user confirmation)."
         ),
@@ -146,8 +146,8 @@ def register_tools(server: MCPServer, *, read_only: bool = False) -> None:
     server.tool(
         name="siope_files",
         description=(
-            "List artifact links/metadata, download artifacts or chat attachments, and read bounded "
-            "text or code previews."
+            "List artifact links/metadata, download artifacts or chat attachments, remove downloads, "
+            "and read bounded text or code previews."
         ),
         annotations=ToolAnnotations(
             title="Artifacts & File Previews",

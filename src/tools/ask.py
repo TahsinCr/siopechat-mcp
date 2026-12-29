@@ -17,6 +17,7 @@ from ..runtime.ask_runner import (
     fanout_targets,
     handle_job_action,
     resolve_model_for_context,
+    resolve_new_account,
     resolve_target_chat,
     resolve_tool,
     submit_job,
@@ -163,6 +164,16 @@ async def siope_ask(
             )
         if action == "edit" and (not prompt or not prompt.strip()):
             return error_payload("validation_error", "prompt cannot be empty for action='edit'.")
+        if tool is not None and tool.strip().lower() not in ("", "none"):
+            return error_payload(
+                "validation_error",
+                f"tool is not supported for action='{action}'. Use action='send' instead.",
+            )
+        if attachments:
+            return error_payload(
+                "validation_error",
+                f"attachments are not supported for action='{action}'. Use action='send' instead.",
+            )
         if rt.policy.cli_cap in ("deny", "read-only"):
             return rt.policy.check(f"siope_ask({action})", "read-write") or {}
     else:
@@ -232,35 +243,51 @@ async def siope_ask(
     created_chat_id: str | None = None
     created_is_temp = temporary
     try:
-        acc_info, target_chat_id, is_temp = await resolve_target_chat(
-            backend,
-            policy=rt.policy,
-            action=action,
-            chat_id=chat_id,
-            account=account,
-            provider=provider,
-            project_id=project_id,
-            temporary=temporary,
-        )
-        resolved_provider = acc_info.provider
+        if chat_id is None:
+            acc_info = await resolve_new_account(
+                backend,
+                policy=rt.policy,
+                account=account,
+                provider=provider,
+                project_id=project_id,
+                temporary=temporary,
+            )
+            resolved_provider = acc_info.provider
+            resolved_model, model_warning = await resolve_model_for_context(
+                backend,
+                acc_info=acc_info,
+                project_id=project_id,
+                temporary=temporary,
+                model=params.model,
+                explicit_model=params.explicit_model,
+            )
+            created = await backend.chats.create(
+                acc_info.key, project_id=project_id, temporary=temporary
+            )
+            target_chat_id = created.id
+            is_temp = temporary
+        else:
+            acc_info, target_chat_id, is_temp, effective_project_id = await resolve_target_chat(
+                backend,
+                policy=rt.policy,
+                action=action,
+                chat_id=chat_id,
+                account=account,
+                provider=provider,
+                project_id=project_id,
+                temporary=temporary,
+            )
+            resolved_provider = acc_info.provider
+            resolved_model, model_warning = await resolve_model_for_context(
+                backend,
+                acc_info=acc_info,
+                project_id=effective_project_id,
+                temporary=is_temp,
+                model=params.model,
+                explicit_model=params.explicit_model,
+            )
         created_chat_id = target_chat_id
         created_is_temp = is_temp
-
-        effective_project_id = project_id
-        if effective_project_id is None and chat_id is not None:
-            try:
-                summary = await backend.chats.get_summary(target_chat_id)
-                effective_project_id = getattr(summary, "project_id", None)
-            except Exception:
-                effective_project_id = None
-        resolved_model, model_warning = await resolve_model_for_context(
-            backend,
-            acc_info=acc_info,
-            project_id=effective_project_id,
-            temporary=is_temp,
-            model=params.model,
-            explicit_model=params.explicit_model,
-        )
         run_params = (
             replace(params, model=resolved_model) if resolved_model != params.model else params
         )

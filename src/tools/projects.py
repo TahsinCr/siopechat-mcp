@@ -113,6 +113,10 @@ async def siope_projects(
         str | None,
         Field(description="System instructions text for create/set_instructions."),
     ] = None,
+    memory_share: Annotated[
+        bool,
+        Field(description="For action='create': share global account memory with the project."),
+    ] = True,
     file_path: Annotated[
         str | None,
         Field(description="Local file path to upload for action='attach'."),
@@ -152,7 +156,9 @@ async def siope_projects(
                 return err
             if not name or not name.strip():
                 return error_payload("validation_error", "name is required for create.")
-            created = await backend.projects.create(acc.key, name, instructions=instructions or "")
+            created = await backend.projects.create(
+                acc.key, name, instructions=instructions or "", memory_share=memory_share
+            )
             return {"project": serialize_project(created, include_instructions=True, fields=fields)}
 
         if not project_id:

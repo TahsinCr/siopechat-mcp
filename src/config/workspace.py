@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import warnings
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -59,7 +60,9 @@ async def discover_workspace_from_session(session: Any) -> Path | None:
         except Exception:
             pass
     try:
-        result = await list_roots()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = await list_roots()
     except Exception:
         return None
     roots = getattr(result, "roots", None) or []

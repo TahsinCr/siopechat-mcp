@@ -1,8 +1,8 @@
 class SiopechatMcp < Formula
-  desc "Standard, token-efficient MCP server for SiopeChat web AI sessions"
+  desc "Token-efficient MCP server for SiopeChat web AI sessions"
   homepage "https://github.com/TahsinCr/siopechat-mcp"
-  url "https://files.pythonhosted.org/packages/source/s/siopechat-mcp/siopechat_mcp-1.0.5.tar.gz"
-  sha256 "7dcf06d11386fab9fbb53fa85e8cfc875e294f55e3fbf615edfaa0b2a496e70f"
+  url "https://files.pythonhosted.org/packages/source/s/siopechat-mcp/siopechat_mcp-1.1.0.tar.gz"
+  sha256 "UPDATE_AFTER_V1_1_0_RELEASE"
   license "GPL-3.0-only"
 
   livecheck do
@@ -30,19 +30,20 @@ class SiopechatMcp < Formula
     end
     candidates.each do |exe|
       next unless File.executable?(exe)
-      if Kernel.system(exe, "-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)")
-        return exe
-      end
+
+      check = "import ensurepip, sys, venv; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)"
+      return exe if Kernel.system(exe, "-c", check, out: File::NULL, err: File::NULL)
     end
     nil
   end
 
-  depends_on "python@3.10" if find_python310_plus.nil?
+  depends_on "python@3.13" if find_python310_plus.nil?
 
   def install
-    py = self.class.find_python310_plus || Formula["python@3.10"].opt_bin/"python3.10"
+    py = self.class.find_python310_plus || Formula["python@3.13"].opt_bin/"python3.13"
     system py, "-m", "venv", libexec
-    system libexec/"bin/python", "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check", buildpath
+    system libexec/"bin/python", "-m", "pip", "install",
+           "--no-cache-dir", "--disable-pip-version-check", "--prefer-binary", buildpath
     (bin/"siopechat-mcp").write <<~EOS
       #!/bin/sh
       export SIOPECHAT_MCP_INSTALL_METHOD="${SIOPECHAT_MCP_INSTALL_METHOD:-homebrew}"

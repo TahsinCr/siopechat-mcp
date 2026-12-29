@@ -118,6 +118,12 @@ class _FakeSchedules:
     async def list(self) -> tuple[Any, ...]:
         return tuple(self._p._schedules.values())
 
+    async def get(self, schedule_id: str) -> Any:
+        rec = self._p._schedules.get(schedule_id)
+        if rec is None:
+            raise KeyError(f"Unknown schedule: {schedule_id}")
+        return rec
+
     async def create(self, name: str, expr: str, **kw: Any) -> Any:
         self._p._seq += 1
         sid = f"sch_{self._p._seq}"
@@ -126,7 +132,7 @@ class _FakeSchedules:
             name=name,
             kind=kw.get("kind") or "once",
             expr=expr,
-            timezone="UTC",
+            timezone=kw.get("timezone") or "UTC",
             next_run_at_utc="2026-12-25T09:00:00Z",
             misfire_policy=kw.get("misfire_policy") or self._p._settings.default_misfire_policy,
             enabled=True,

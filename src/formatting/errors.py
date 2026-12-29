@@ -111,6 +111,22 @@ def _format_profile_or_auth_error(
         )
     if any(
         tok in low
+        for tok in (
+            "no supported chromium browser executable found",
+            "wp_browser_bin",
+            "browser executable not found",
+        )
+    ):
+        return error_payload(
+            "auth_browser_not_found",
+            msg,
+            hint=(
+                "Install a Chromium-based browser (Chrome, Edge, Brave, Chromium) or set "
+                "WP_BROWSER_BIN to the browser executable path, or use siope_auth(mode='manual', ...)."
+            ),
+        )
+    if any(
+        tok in low
         for tok in ("browser profile was not found", "no active provider session was found")
     ):
         return error_payload(
