@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
@@ -217,9 +218,24 @@ async def siope_projects(
             if not file_path:
                 return error_payload("validation_error", "file_path is required for attach.")
             added = await backend.projects.add_attachment(project_id, file_path)
+            serialized = serialize_project_attachment(added)
+            if not serialized.get("id"):
+                # Some providers (e.g. Grok on daemon v2.0.4) return an empty id/name from upload;
+                # resolve the created record from the project attachment list.
+                uploaded_name = Path(file_path).name
+                listed = await backend.projects.list_attachments(project_id)
+                match = next(
+                    (a for a in reversed(listed) if a.id and a.name == uploaded_name),
+                    None,
+                )
+                if match is not None:
+                    resolved = serialize_project_attachment(match)
+                    if "size_bytes" not in resolved and "size_bytes" in serialized:
+                        resolved["size_bytes"] = serialized["size_bytes"]
+                    serialized = resolved
             return {
                 "project_id": project_id,
-                "attachment": serialize_project_attachment(added),
+                "attachment": serialized,
             }
 
         if action == "detach":

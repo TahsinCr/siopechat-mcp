@@ -447,6 +447,101 @@ class V110FixesAndParityTests(unittest.IsolatedAsyncioTestCase):
             tail_payload = json.loads(tail_text)
             self.assertEqual(tail_payload["total_messages"], 3)
 
+    async def test_cleanup_unsubmitted_chat_handles_rust_none_submitted(self) -> None:
+        from dataclasses import replace
+
+        from siopechat_mcp.runtime.ask_runner import cleanup_unsubmitted_chat
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            backend = FakeSiopeBackend(tmp)
+            acc = _seed(backend, key="claude:main", provider="claude", label="main")
+            draft = await backend.chats.create(acc.key, title="Empty Draft")
+            backend._chats[draft.id].summary = replace(
+                backend._chats[draft.id].summary, remote_id=None
+            )
+            err = BackendError("Provider denied access (HTTP 403)", code="backend_error")
+            self.assertIsNone(err.message_submitted)
+            await cleanup_unsubmitted_chat(
+                backend, created_new=True, is_temporary=False, chat_id=draft.id, exc=err
+            )
+            self.assertNotIn(draft.id, backend._chats)
+
+            # Must NOT delete a chat that already has messages.
+            with_msg = await backend.chats.create(acc.key, title="Submitted")
+            backend._chats[with_msg.id].summary = replace(
+                backend._chats[with_msg.id].summary, remote_id=None
+            )
+            backend._chats[with_msg.id].messages = [
+                MessageRecord(id="m1", chat_id=with_msg.id, ordinal=0, role="user", text="hi")
+            ]
+            await cleanup_unsubmitted_chat(
+                backend, created_new=True, is_temporary=False, chat_id=with_msg.id, exc=err
+            )
+            self.assertIn(with_msg.id, backend._chats)
+
+            # Must NOT delete a chat with a remote_id even if local messages are empty.
+            with_rid = await backend.chats.create(acc.key, title="Remote")
+            backend._chats[with_rid.id].summary = replace(
+                backend._chats[with_rid.id].summary, remote_id="rm_123"
+            )
+            await cleanup_unsubmitted_chat(
+                backend, created_new=True, is_temporary=False, chat_id=with_rid.id, exc=err
+            )
+            self.assertIn(with_rid.id, backend._chats)
+
+            # Must NOT delete when message_submitted is explicitly True.
+            explicit_true = await backend.chats.create(acc.key, title="Explicit True")
+            err_true = BackendError("late err", code="backend_error", message_submitted=True)
+            await cleanup_unsubmitted_chat(
+                backend,
+                created_new=True,
+                is_temporary=False,
+                chat_id=explicit_true.id,
+                exc=err_true,
+            )
+            self.assertIn(explicit_true.id, backend._chats)
+
+    async def test_project_attach_resolves_missing_id_from_list_attachments(self) -> None:
+        from unittest.mock import AsyncMock
+
+        from siopechat_backend import ProjectAttachmentRecord
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            backend = FakeSiopeBackend(tmp)
+            acc = _seed(backend, key="grok:main", provider="grok", label="main")
+            proj = await backend.projects.create(acc.key, "Grok Proj")
+            sample = Path(tmp) / "note.txt"
+            sample.write_text("hello", encoding="utf-8")
+
+            backend.projects.add_attachment = AsyncMock(  # type: ignore[method-assign]
+                return_value=ProjectAttachmentRecord(
+                    id="", project_id=proj.id, name="", mime_type="", size_bytes=5
+                )
+            )
+            backend.projects.list_attachments = AsyncMock(  # type: ignore[method-assign]
+                return_value=(
+                    ProjectAttachmentRecord(
+                        id="att_grok_1",
+                        project_id=proj.id,
+                        name="note.txt",
+                        mime_type="text/plain",
+                        size_bytes=None,
+                    ),
+                )
+            )
+
+            server = create_server(backend=backend)  # type: ignore[arg-type]
+            res = _data(
+                await server.call_tool(
+                    "siope_projects",
+                    {"action": "attach", "project_id": proj.id, "file_path": str(sample)},
+                )
+            )
+            self.assertEqual(res["attachment"]["id"], "att_grok_1")
+            self.assertEqual(res["attachment"]["name"], "note.txt")
+            self.assertEqual(res["attachment"]["mime_type"], "text/plain")
+            self.assertEqual(res["attachment"]["size_bytes"], 5)
+
 
 if __name__ == "__main__":
     unittest.main()

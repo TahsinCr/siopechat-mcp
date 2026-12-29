@@ -245,9 +245,25 @@ async def cleanup_unsubmitted_chat(
     backend: Any, *, created_new: bool, is_temporary: bool, chat_id: str, exc: Exception
 ) -> None:
     """Delete newly created persistent draft chats when submission failed before reaching provider."""
-    if created_new and not is_temporary and getattr(exc, "message_submitted", None) is False:
-        with contextlib.suppress(Exception):
-            await backend.chats.delete(chat_id)
+    if not created_new or is_temporary:
+        return
+    submitted = getattr(exc, "message_submitted", None)
+    if submitted is True:
+        return
+    if submitted is None:
+        # Rust backend v2 omits `message_submitted` on RPC errors (e.g. HTTP 403).
+        # Only clean up if the chat is strictly an empty local draft (no remote ID, no messages).
+        try:
+            summary = await backend.chats.get_summary(chat_id)
+            if getattr(summary, "remote_id", None):
+                return
+            win = await backend.chats.get_messages(chat_id, limit=1)
+            if getattr(win, "messages", ()):
+                return
+        except Exception:
+            return
+    with contextlib.suppress(Exception):
+        await backend.chats.delete(chat_id)
 
 
 async def execute_stream(
