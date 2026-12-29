@@ -304,7 +304,7 @@ siopechat-mcp policy --workspace /proje/yolu
 
 - **Birden Fazla `stdio` Süreci (Ayrı IDE Pencereleri / Ajanlar):** Her ajan kendi çalışma alanındaki `.siopechat/` ayar ve politikasıyla ayrı bir `siopechat-mcp` süreci başlatırken `~/.siopechat/data/siopechat.sqlite3` veritabanını SQLite `WAL` (`busy_timeout=5000`) üzerinden güvenle paylaşır.
 - **Paylaşımlı `streamable-http` / Çoklu Kök Oturumları:** `PolicyManager`, her MCP oturumu için çalışma alanı köklerini çözer (`WeakKeyDictionary` ile `roots/list` önbelleği) ve `config.json` / `policy.json` değişikliklerini `(mtime_ns, size)` imzasıyla sunucuyu yeniden başlatmadan sıcak yükler.
-- **Hesap Başına Aktif Sohbet Eşzamanlılığı (`<= 2`):** Her hesap en fazla **2 eşzamanlı aktif sohbet** (`flowcoord.AsyncKeyedConcurrencyLimiter(2)`, 2’nin üzeri otomatik sıraya alınır) uygular; **farklı hesaplar arasında küresel sınır yoktur**. Uzun işlemler `background=True` ve `wait_seconds` ile (`status`, `collect`, `cancel`) devredilebilir.
+- **Hesap Başına Aktif Sohbet Eşzamanlılığı (`<= 2`):** Her hesap en fazla **2 eşzamanlı aktif sohbet** (referans sayımlı hesap başına `asyncio.Semaphore(2)`, 2’nin üzeri otomatik sıraya alınır) uygular; **farklı hesaplar arasında küresel sınır yoktur**. Uzun işlemler `background=True` ve `wait_seconds` ile (`status`, `collect`, `cancel`) devredilebilir.
 
 ### Geliştirme
 

@@ -392,6 +392,61 @@ class V110FixesAndParityTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn((Path(tmp) / "ws_0").resolve(), pm._cache)
             self.assertIn((Path(tmp) / "ws_69").resolve(), pm._cache)
 
+    async def test_audit_hardening_mismatched_schedule_account_scoped_delete_and_gap_tail(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            ws = Path(tmp) / "ws"
+            (ws / ".siopechat").mkdir(parents=True)
+            (ws / ".siopechat" / "policy.json").write_text(
+                json.dumps({"default": "read-write", "accounts": {"gemini:alt": "deny"}}),
+                encoding="utf-8",
+            )
+            backend = FakeSiopeBackend(tmp)
+            acc_main = _seed(backend)
+            _seed(backend, key="claude:ok", provider="claude", label="ok")
+            _seed(backend, key="gemini:alt", provider="gemini", label="alt")
+            c_main = await backend.chats.create(acc_main.key, title="Gap Chat")
+            c_claude = await backend.chats.create("claude:ok", title="Other Allowed")
+            backend._chats[c_main.id].messages = [
+                MessageRecord(id="g0", chat_id=c_main.id, ordinal=0, role="user", text="a"),
+                MessageRecord(id="g2", chat_id=c_main.id, ordinal=2, role="assistant", text="b"),
+                MessageRecord(id="g5", chat_id=c_main.id, ordinal=5, role="user", text="c"),
+            ]
+            server = create_server(backend=backend, workspace=ws)  # type: ignore[arg-type]
+
+            # Mismatched account vs chat_id rejected cleanly on schedule create
+            bad_sched = _data(
+                await server.call_tool(
+                    "siope_schedules",
+                    {
+                        "action": "create",
+                        "title": "Mismatch",
+                        "when": "0 9 * * *",
+                        "kind": "cron",
+                        "account": "chatgpt:main",
+                        "chat_id": c_claude.id,
+                        "prompt": "hi",
+                    },
+                )
+            )
+            self.assertEqual(bad_sched["error"]["code"], "validation_error")
+
+            # Unknown download under scoped policy fails closed with not_found
+            rm_missing = _data(
+                await server.call_tool(
+                    "siope_files",
+                    {"action": "remove_download", "download_id": "dl_missing"},
+                )
+            )
+            self.assertEqual(rm_missing["error"]["code"], "not_found")
+
+            # chat_tail resource reports exact count even with ordinal gaps when !has_older
+            raw_tail = await server.read_resource(f"siope://chat/{c_main.id}/tail")
+            tail_text = raw_tail[0].content if isinstance(raw_tail, list) else raw_tail
+            tail_payload = json.loads(tail_text)
+            self.assertEqual(tail_payload["total_messages"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

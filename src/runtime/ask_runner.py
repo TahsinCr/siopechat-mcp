@@ -65,14 +65,11 @@ def _parse_model_version(model_id: str) -> tuple[int, ...]:
 
 
 def _is_model_compatible(model: Any, *, temporary: bool, project_only: bool) -> bool:
-    if getattr(model, "work_mode", False):
-        if temporary or project_only:
-            return False
+    if getattr(model, "work_mode", False) and (temporary or project_only):
+        return False
     if temporary and getattr(model, "supports_temporary", True) is False:
         return False
-    if project_only and getattr(model, "supports_project_only", True) is False:
-        return False
-    return True
+    return not (project_only and getattr(model, "supports_project_only", True) is False)
 
 
 def _pick_quota_friendly_model(models: Any, *, temporary: bool, project_only: bool) -> str | None:

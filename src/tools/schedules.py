@@ -20,6 +20,21 @@ from ..runtime.context import (
 )
 
 
+async def _resolve_schedule_scope(
+    backend: Any, schedule: Any, chat_scopes: dict[str, tuple[str | None, str | None]] | None = None
+) -> tuple[str | None, str | None]:
+    acc = schedule.account_key
+    proj: str | None = None
+    if schedule.chat_id:
+        c_acc, proj = (
+            chat_scopes[schedule.chat_id]
+            if chat_scopes is not None
+            else await resolve_chat_scope(backend, schedule.chat_id)
+        )
+        acc = acc or c_acc
+    return acc, proj
+
+
 def _serialize_schedule(s: Any) -> dict[str, Any]:
     return prune_empty(
         {
@@ -167,11 +182,7 @@ async def siope_schedules(
             chat_scopes = dict(zip(unique_cids, scopes, strict=True))
             visible = []
             for s in items:
-                s_acc = s.account_key
-                s_proj: str | None = None
-                if s.chat_id:
-                    c_acc, s_proj = chat_scopes[s.chat_id]
-                    s_acc = s_acc or c_acc
+                s_acc, s_proj = await _resolve_schedule_scope(backend, s, chat_scopes)
                 if rt.policy.allows(
                     "read-only", account=s_acc, project_id=s_proj, chat_id=s.chat_id
                 ):
@@ -189,11 +200,7 @@ async def siope_schedules(
                     "validation_error", "schedule_id is required for action='get'."
                 )
             rec = await backend.schedules.get(schedule_id)
-            s_acc = rec.account_key
-            s_proj = None
-            if rec.chat_id:
-                c_acc, s_proj = await resolve_chat_scope(backend, rec.chat_id)
-                s_acc = s_acc or c_acc
+            s_acc, s_proj = await _resolve_schedule_scope(backend, rec)
             if (
                 err := rt.policy.check(
                     required_op, "read-only", account=s_acc, project_id=s_proj, chat_id=rec.chat_id
@@ -240,6 +247,11 @@ async def siope_schedules(
                 acc_key = c_acc
             if account:
                 acc_obj = await backend.accounts.resolve(account)
+                if acc_key is not None and acc_obj.key != acc_key:
+                    return error_payload(
+                        "validation_error",
+                        f"Account '{acc_obj.key}' does not match chat '{chat_id}' account '{acc_key}'.",
+                    )
                 acc_key = acc_obj.key
                 if (
                     err := rt.policy.check(
@@ -300,11 +312,7 @@ async def siope_schedules(
             )
 
         existing = await backend.schedules.get(schedule_id)
-        ex_acc = existing.account_key
-        ex_proj = None
-        if existing.chat_id:
-            c_acc, ex_proj = await resolve_chat_scope(backend, existing.chat_id)
-            ex_acc = ex_acc or c_acc
+        ex_acc, ex_proj = await _resolve_schedule_scope(backend, existing)
         if (
             err := rt.policy.check(
                 required_op,
@@ -364,6 +372,11 @@ async def siope_schedules(
         acc_obj = None
         if account is not None:
             acc_obj = await backend.accounts.resolve(account)
+            if chat_id is not None and target_acc_key is not None and acc_obj.key != target_acc_key:
+                return error_payload(
+                    "validation_error",
+                    f"Account '{acc_obj.key}' does not match chat '{chat_id}' account '{target_acc_key}'.",
+                )
             target_acc_key = acc_obj.key
             if (
                 err := rt.policy.check(

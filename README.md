@@ -304,7 +304,7 @@ siopechat-mcp policy --workspace /path/to/project
 
 - **Multiple `stdio` Processes (Separate IDE Windows / Agents):** Each agent spawns its own `siopechat-mcp` process scoped to its workspace `.siopechat/` config and policy while safely sharing `~/.siopechat/data/siopechat.sqlite3` via SQLite `WAL` (`busy_timeout=5000`).
 - **Shared `streamable-http` / Multi-Root Sessions:** `PolicyManager` resolves workspace roots per MCP session (`roots/list` cached with `WeakKeyDictionary`) and hot-reloads edits to `config.json` / `policy.json` automatically using `(mtime_ns, size)` signatures—no server restart required.
-- **Per-Account Active Chat Concurrency (`<= 2`):** Each account enforces at most **2 concurrent active chats** (`flowcoord.AsyncKeyedConcurrencyLimiter(2)`, queued automatically beyond 2) with **no global limit across different accounts**, plus `background=True` and `wait_seconds` job handoff (`status`, `collect`, `cancel`).
+- **Per-Account Active Chat Concurrency (`<= 2`):** Each account enforces at most **2 concurrent active chats** (ref-counted per-account `asyncio.Semaphore(2)`, queued automatically beyond 2) with **no global limit across different accounts**, plus `background=True` and `wait_seconds` job handoff (`status`, `collect`, `cancel`).
 
 ### Development
 

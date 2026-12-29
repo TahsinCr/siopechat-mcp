@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+import asyncio
+import os
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
@@ -91,7 +92,7 @@ async def siope_auth(
                 )
             info = await backend.accounts.import_cookie_file(
                 prov_arg,
-                Path(cookies_path).expanduser(),
+                await asyncio.to_thread(os.path.expanduser, cookies_path),
                 label=(label or prov_arg).strip() or prov_arg,
             )
             return prune_empty({"mode": "manual", "added": [serialize_account(info)]})

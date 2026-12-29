@@ -56,6 +56,8 @@ async def _list_projects(
     combined = []
     errors: list[dict[str, Any]] = []
     for acc_info, group in zip(targets, lists, strict=True):
+        if isinstance(group, asyncio.CancelledError):
+            raise group
         if isinstance(group, Exception):
             err = format_error(group, provider=acc_info.provider)["error"]
             err["account"] = acc_info.key

@@ -198,6 +198,8 @@ async def siope_accounts(
             catalog: dict[str, Any] = {}
             errors: list[dict[str, Any]] = []
             for acc_info, outcome in zip(targets, outcomes, strict=True):
+                if isinstance(outcome, asyncio.CancelledError):
+                    raise outcome
                 if isinstance(outcome, Exception):
                     err = format_error(outcome, provider=acc_info.provider)["error"]
                     err["account"] = acc_info.key

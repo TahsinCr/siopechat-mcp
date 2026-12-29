@@ -157,14 +157,26 @@ async def siope_files(
             return {"downloads": [serialize_download(r) for r in visible]}
 
         if action == "remove_download":
-            if not download_id or not download_id.strip():
+            clean_dl_id = download_id.strip() if isinstance(download_id, str) else ""
+            if not clean_dl_id:
                 return error_payload(
                     "validation_error", "download_id is required for action='remove_download'."
                 )
             if (err := rt.policy.check("files.remove_download", "read-write")) is not None:
                 return err
-            recs = await backend.downloads.list(limit=500)
-            target_rec = next((r for r in recs if r.id == download_id), None)
+            target_rec = None
+            seen_ids: set[str] = set()
+            fetch_limit = 500
+            while True:
+                recs = await backend.downloads.list(limit=fetch_limit)
+                target_rec = next((r for r in recs if r.id == clean_dl_id), None)
+                if target_rec is not None or len(recs) < fetch_limit:
+                    break
+                cur_ids = {r.id for r in recs}
+                if cur_ids.issubset(seen_ids):
+                    break
+                seen_ids.update(cur_ids)
+                fetch_limit += 500
             if target_rec is not None:
                 rec_acc = getattr(target_rec, "account_key", None)
                 rec_cid = getattr(target_rec, "chat_id", None)
@@ -184,8 +196,18 @@ async def siope_files(
                     is not None
                 ):
                     return err
-            removed = await backend.downloads.remove(download_id, delete_file=delete_file)
-            return {"deleted": bool(removed), "download_id": download_id}
+            else:
+                local = rt.policy.local_layer
+                has_scoped_rules = bool(
+                    rt.policy.global_layer.accounts
+                    or rt.policy.global_layer.projects
+                    or rt.policy.global_layer.chats
+                    or (local and (local.accounts or local.projects or local.chats))
+                )
+                if has_scoped_rules:
+                    return error_payload("not_found", f"Unknown download: {clean_dl_id}")
+            removed = await backend.downloads.remove(clean_dl_id, delete_file=delete_file)
+            return {"deleted": bool(removed), "download_id": clean_dl_id}
 
         if action == "read_preview":
             if path is not None:

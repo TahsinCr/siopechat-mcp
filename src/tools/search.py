@@ -98,14 +98,24 @@ async def siope_search(
                 )
             )
         )
-        chat_results, proj_results = await asyncio.gather(
-            asyncio.gather(*(resolve_chat_scope(backend, cid) for cid in unique_cids))
-            if unique_cids
-            else asyncio.sleep(0, result=()),
-            asyncio.gather(*(resolve_project_scope(backend, pid) for pid in unique_pids))
-            if unique_pids
-            else asyncio.sleep(0, result=()),
-        )
+        if unique_cids and unique_pids:
+            chat_results, proj_results = await asyncio.gather(
+                asyncio.gather(*(resolve_chat_scope(backend, cid) for cid in unique_cids)),
+                asyncio.gather(*(resolve_project_scope(backend, pid) for pid in unique_pids)),
+            )
+        elif unique_cids:
+            chat_results = await asyncio.gather(
+                *(resolve_chat_scope(backend, cid) for cid in unique_cids)
+            )
+            proj_results = ()
+        elif unique_pids:
+            chat_results = ()
+            proj_results = await asyncio.gather(
+                *(resolve_project_scope(backend, pid) for pid in unique_pids)
+            )
+        else:
+            chat_results = ()
+            proj_results = ()
         chat_scopes = dict(zip(unique_cids, chat_results, strict=True))
         proj_accounts = dict(zip(unique_pids, proj_results, strict=True))
         visible = []

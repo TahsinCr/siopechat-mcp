@@ -85,9 +85,12 @@ def register_resources(server: MCPServer[AppContext], holder: dict[str, AppConte
         app_ctx, rt = await _resource_settings(holder)
         if (err := deny_if_capped(rt.policy, "resource:accounts")) is not None:
             return orjson.dumps(err).decode("utf-8")
-        accs = await app_ctx.backend.accounts.list()
-        visible = [a for a in accs if rt.policy.allows("read-only", account=a.key)]
-        payload = {"accounts": [serialize_account(a) for a in visible]}
+        try:
+            accs = await app_ctx.backend.accounts.list()
+            visible = [a for a in accs if rt.policy.allows("read-only", account=a.key)]
+            payload: dict[str, Any] = {"accounts": [serialize_account(a) for a in visible]}
+        except Exception as exc:
+            payload = format_error(exc)
         return orjson.dumps(payload).decode("utf-8")
 
     @server.resource(
@@ -136,7 +139,13 @@ def register_resources(server: MCPServer[AppContext], holder: dict[str, AppConte
                 return orjson.dumps(err).decode("utf-8")
             win = await app_ctx.backend.chats.get_messages(chat_id, tail=10)
             total = (
-                (win.newest_ordinal + 1) if win.newest_ordinal is not None else len(win.messages)
+                len(win.messages)
+                if not win.has_older
+                else (
+                    (win.newest_ordinal + 1)
+                    if win.newest_ordinal is not None
+                    else len(win.messages)
+                )
             )
             payload: dict[str, Any] = prune_empty(
                 {

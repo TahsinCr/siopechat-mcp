@@ -205,8 +205,10 @@ async def _list_chats(
     combined = []
     errors: list[dict[str, Any]] = []
     for acc_info, page_or_exc in zip(targets, pages, strict=True):
-        if isinstance(page_or_exc, Exception):
-            err = format_error(page_or_exc, provider=acc_info.provider)["error"]
+        if isinstance(page_or_exc, BaseException):
+            if isinstance(page_or_exc, asyncio.CancelledError):
+                raise page_or_exc
+            err = format_error(page_or_exc, provider=acc_info.provider)["error"]  # type: ignore[arg-type]
             err["account"] = acc_info.key
             errors.append(err)
         else:
@@ -418,12 +420,12 @@ async def siope_chats(
             results: list[dict[str, Any]] = []
             errors: list[dict[str, Any]] = []
             for cid, outcome in zip(clean_ids, outcomes, strict=True):
+                if isinstance(outcome, asyncio.CancelledError):
+                    raise outcome
                 if isinstance(outcome, Exception):
                     err = format_error(outcome)["error"]
                     err["chat_id"] = cid
                     errors.append(err)
-                elif isinstance(outcome, asyncio.CancelledError):
-                    raise outcome
                 elif "error" in outcome:
                     err = dict(outcome["error"])
                     err["chat_id"] = cid
