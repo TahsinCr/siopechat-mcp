@@ -80,6 +80,14 @@ def optional_stripped(value: str | None) -> str | None:
     return cleaned or None
 
 
+def is_project_only(proj: Any) -> bool:
+    """Return True when a project uses isolated memory (``project_only`` or ``project_v2``)."""
+    return bool(
+        getattr(proj, "project_only", False)
+        or getattr(proj, "memory_scope", None) in {"project_only", "project_v2"}
+    )
+
+
 async def resolve_chat_scopes_map(
     backend: Any,
     items: Iterable[Any],

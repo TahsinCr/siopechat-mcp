@@ -5,6 +5,18 @@ All notable changes to `siopechat-mcp` are documented here.
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 Release versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-31
+
+### Fixed
+
+- Upgrade `siopechat-backend` dependency to `>=2.0.6,<3` (bundling `webai-provider 3.3.4`), pulling in nested `gizmo.memory_scope` / `gizmo.gizmo.memory_scope` flattening for project lists and the 60-second `projects.list(sync=True)` sync budget. Assert `siopechat_backend.__version__ >= (2, 0, 6)` in `.github/workflows/release.yml`.
+- Recognize `memory_scope == "project_v2"` alongside `"project_only"` through a shared `is_project_only()` helper in `src/runtime/context.py`, removing duplicated checks in `src/tools/accounts.py` and `src/runtime/model_resolver.py`.
+
+### Changed
+
+- Deduplicate `chats.read` policy verification in `src/tools/chats.py` across optional `sync_chat` runs and clean up `PERF401` loop appends in `tests/_fakes.py`.
+- Bump packaging manifests (`siopechat-mcp.rb`, `PKGBUILD`, `winget.yaml`) to `1.1.1`.
+
 ## [1.1.0] - 2026-12-31
 
 ### Added

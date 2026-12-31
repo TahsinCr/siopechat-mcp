@@ -1,7 +1,7 @@
 # Maintainer: TahsinCr <Tahsincr@outlook.com>
-# Ready for AUR submission (update sha256sums after v1.1.0 PyPI release).
+# Ready for AUR submission (update sha256sums after v1.1.1 PyPI release).
 pkgname=siopechat-mcp
-pkgver=1.1.0
+pkgver=1.1.1
 pkgrel=1
 pkgdesc="Token-efficient MCP server for SiopeChat web AI sessions"
 arch=('x86_64' 'aarch64')

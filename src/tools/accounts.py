@@ -16,6 +16,7 @@ from ..runtime.context import (
     gather_account_results,
     get_app_context,
     get_runtime_settings,
+    is_project_only,
     optional_stripped,
 )
 
@@ -95,10 +96,7 @@ async def _handle_models(
             )
         ) is not None:
             return err, resolved_provider
-        effective_project_only = bool(
-            getattr(proj, "project_only", False)
-            or getattr(proj, "memory_scope", None) == "project_only"
-        )
+        effective_project_only = is_project_only(proj)
 
     successes, errors = await gather_account_results(
         targets,

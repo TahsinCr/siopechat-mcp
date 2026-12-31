@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .context import is_project_only
+
 _MODEL_VERSION_RE = re.compile(r"(\d+(?:[.-]\d+)*)")
 
 
@@ -54,10 +56,7 @@ async def resolve_model_for_context(
     if project_id:
         try:
             proj = await backend.projects.get(project_id)
-            project_only = bool(
-                getattr(proj, "project_only", False)
-                or getattr(proj, "memory_scope", None) == "project_only"
-            )
+            project_only = is_project_only(proj)
         except Exception:
             project_only = False
 

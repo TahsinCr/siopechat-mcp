@@ -981,8 +981,10 @@ class _FakeDownloadsClient:
             out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         else:
             lines = [f"# {entry.summary.title}", ""]
-            for m in sorted(entry.messages, key=lambda x: x.ordinal):
-                lines.append(f"## {m.role}\n\n{m.text}\n")
+            lines.extend(
+                f"## {m.role}\n\n{m.text}\n"
+                for m in sorted(entry.messages, key=lambda x: x.ordinal)
+            )
             out_path.write_text("\n".join(lines), encoding="utf-8")
         return str(out_path)
 
@@ -1046,39 +1048,37 @@ class _FakeSearchClient:
                             )
                         )
                     if scope in ("all", "artifacts"):
-                        for art in msg.artifacts:
-                            if q in art.name.lower() or q in (art.title or "").lower():
-                                hits.append(
-                                    SearchResult(
-                                        kind="artifact",
-                                        id=art.id,
-                                        title=art.name,
-                                        chat_id=c.id,
-                                        message_id=msg.id,
-                                        ordinal=msg.ordinal,
-                                        url=art.download_url,
-                                        local_path=art.local_path,
-                                    )
-                                )
+                        hits.extend(
+                            SearchResult(
+                                kind="artifact",
+                                id=art.id,
+                                title=art.name,
+                                chat_id=c.id,
+                                message_id=msg.id,
+                                ordinal=msg.ordinal,
+                                url=art.download_url,
+                                local_path=art.local_path,
+                            )
+                            for art in msg.artifacts
+                            if q in art.name.lower() or q in (art.title or "").lower()
+                        )
                     if scope in ("all", "sources"):
-                        for src in msg.sources:
-                            if (
-                                q in src.title.lower()
-                                or q in src.url.lower()
-                                or q in src.snippet.lower()
-                            ):
-                                hits.append(
-                                    SearchResult(
-                                        kind="source",
-                                        id=src.id,
-                                        title=src.title,
-                                        snippet=src.snippet[:120],
-                                        chat_id=c.id,
-                                        message_id=msg.id,
-                                        ordinal=msg.ordinal,
-                                        url=src.url,
-                                    )
-                                )
+                        hits.extend(
+                            SearchResult(
+                                kind="source",
+                                id=src.id,
+                                title=src.title,
+                                snippet=src.snippet[:120],
+                                chat_id=c.id,
+                                message_id=msg.id,
+                                ordinal=msg.ordinal,
+                                url=src.url,
+                            )
+                            for src in msg.sources
+                            if q in src.title.lower()
+                            or q in src.url.lower()
+                            or q in src.snippet.lower()
+                        )
         if limit is not None:
             hits = hits[:limit]
         return tuple(hits)

@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.28.0.schema.json
-# Winget manifest template (update InstallerSha256 from v1.1.0 release .msi asset and submit to winget-pkgs)
+# Winget manifest template (update InstallerSha256 from v1.1.1 release .msi asset and submit to winget-pkgs)
 PackageIdentifier: TahsinCr.SiopeChatMCP
-PackageVersion: 1.1.0
+PackageVersion: 1.1.1
 PackageLocale: en-US
 Publisher: TahsinCr
 PublisherUrl: https://github.com/TahsinCr
@@ -21,13 +21,13 @@ Tags:
   - grok
   - mcp
   - model-context-protocol
-ReleaseNotesUrl: https://github.com/TahsinCr/siopechat-mcp/releases/tag/v1.1.0
+ReleaseNotesUrl: https://github.com/TahsinCr/siopechat-mcp/releases/tag/v1.1.1
 Installers:
   - Architecture: x64
     InstallerType: msi
     Scope: user
     UpgradeBehavior: install
-    InstallerUrl: https://github.com/TahsinCr/siopechat-mcp/releases/download/v1.1.0/siopechat-mcp-1.1.0-win-x64.msi
+    InstallerUrl: https://github.com/TahsinCr/siopechat-mcp/releases/download/v1.1.1/siopechat-mcp-1.1.1-win-x64.msi
     InstallerSha256: "0000000000000000000000000000000000000000000000000000000000000000"
     Commands:
       - siopechat-mcp

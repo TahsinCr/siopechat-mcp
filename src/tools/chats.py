@@ -40,20 +40,9 @@ async def _read_single_chat(
     sync: bool,
     fields: list[str] | None,
 ) -> dict[str, Any]:
-    summary = await backend.chats.get_summary(chat_id)
-    if (
-        err := policy.check(
-            "chats.read",
-            "read-only",
-            account=summary.account_key,
-            project_id=summary.project_id,
-            chat_id=chat_id,
-        )
-    ) is not None:
-        return err
-
-    if sync:
-        await backend.chats.sync_chat(chat_id)
+    for attempt in range(2 if sync else 1):
+        if attempt == 1:
+            await backend.chats.sync_chat(chat_id)
         summary = await backend.chats.get_summary(chat_id)
         if (
             err := policy.check(
