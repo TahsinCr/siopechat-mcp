@@ -203,7 +203,7 @@ jobs:
 
           db = find_daemon_binary()
           assert pathlib.Path(db).is_file(), f"missing daemon: {db}"
-          assert tuple(int(x) for x in siopechat_backend.__version__.split(".")[:3]) >= (2, 0, 4), siopechat_backend.__version__
+          assert tuple(int(x) for x in siopechat_backend.__version__.split(".")[:3]) >= (2, 0, 5), siopechat_backend.__version__
 
           async def _probe():
               tmp = tempfile.mkdtemp(prefix="scm-stage-")
@@ -265,7 +265,7 @@ jobs:
 
           db = find_daemon_binary()
           assert pathlib.Path(db).is_file(), f"missing daemon: {db}"
-          assert tuple(int(x) for x in siopechat_backend.__version__.split(".")[:3]) >= (2, 0, 4), siopechat_backend.__version__
+          assert tuple(int(x) for x in siopechat_backend.__version__.split(".")[:3]) >= (2, 0, 5), siopechat_backend.__version__
 
           async def _probe():
               tmp = tempfile.mkdtemp(prefix="scm-msi-")
