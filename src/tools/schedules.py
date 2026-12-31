@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
 from pydantic import Field
 
+from ..config import EffectivePolicy
 from ..formatting.errors import error_payload, format_error
 from ..formatting.serializers import prune_empty
 from ..runtime.ask_runner import resolve_model_for_context
@@ -16,7 +16,9 @@ from ..runtime.context import (
     deny_if_capped,
     get_app_context,
     get_runtime_settings,
+    optional_stripped,
     resolve_chat_scope,
+    resolve_chat_scopes_map,
 )
 
 
@@ -56,6 +58,222 @@ def _serialize_schedule(s: Any) -> dict[str, Any]:
             "last_status": s.last_status,
         }
     )
+
+
+async def _resolve_target_account_and_model(
+    backend: Any,
+    policy: EffectivePolicy,
+    required_op: str,
+    *,
+    account: str | None,
+    chat_id: str | None,
+    model: str | None,
+    base_account_key: str | None = None,
+    base_project_id: str | None = None,
+    strict_chat_match: bool = True,
+) -> tuple[dict[str, Any] | None, str | None, str | None]:
+    """Validate optional chat/account binding against policy and validate explicit model."""
+    acc_obj: Any = None
+    acc_key = base_account_key
+    proj_id = base_project_id
+
+    if chat_id is not None:
+        err, c_acc, c_proj = await check_chat_access(
+            backend, policy, required_op, "read-write", chat_id
+        )
+        if err is not None:
+            return err, None, None
+        acc_key = c_acc if strict_chat_match else (c_acc or acc_key)
+        proj_id = c_proj
+
+    if account is not None:
+        acc_obj = await backend.accounts.resolve(account)
+        if (chat_id is not None) and acc_key is not None and acc_obj.key != acc_key:
+            return (
+                error_payload(
+                    "validation_error",
+                    f"Account '{acc_obj.key}' does not match chat '{chat_id}' account '{acc_key}'.",
+                ),
+                None,
+                None,
+            )
+        acc_key = acc_obj.key
+        if (
+            err := policy.check(
+                required_op, "read-write", account=acc_key, project_id=proj_id, chat_id=chat_id
+            )
+        ) is not None:
+            return err, None, None
+    elif model is not None and acc_key:
+        try:
+            acc_obj = await backend.accounts.get(acc_key)
+        except Exception:
+            acc_obj = None
+
+    resolved_model = model
+    if acc_obj is not None and model is not None:
+        resolved_model, _ = await resolve_model_for_context(
+            backend,
+            acc_info=acc_obj,
+            project_id=proj_id,
+            temporary=False,
+            model=model,
+            explicit_model=True,
+        )
+    return None, acc_key, resolved_model
+
+
+async def _handle_list_schedules(backend: Any, policy: EffectivePolicy) -> dict[str, Any]:
+    items = await backend.schedules.list()
+    chat_scopes = await resolve_chat_scopes_map(backend, items)
+    visible = []
+    for s in items:
+        s_acc, s_proj = await _resolve_schedule_scope(backend, s, chat_scopes)
+        if policy.allows("read-only", account=s_acc, project_id=s_proj, chat_id=s.chat_id):
+            visible.append(s)
+    settings = await backend.settings.get()
+    return {
+        "schedules": [_serialize_schedule(s) for s in visible],
+        "default_missed_policy": settings.default_misfire_policy,
+        "autostart_enabled": settings.daemon_start_on_boot,
+    }
+
+
+async def _handle_create_schedule(
+    backend: Any,
+    policy: EffectivePolicy,
+    required_op: str,
+    *,
+    title: str | None,
+    kind: Literal["once", "cron"] | None,
+    when: str | None,
+    timezone: str | None,
+    prompt: str | None,
+    account: str | None,
+    chat_id: str | None,
+    model: str | None,
+    effort: str | None,
+    missed_policy: Literal["skip", "run_once"] | None,
+    notify: bool | None,
+) -> dict[str, Any]:
+    clean_title = optional_stripped(title)
+    clean_when = optional_stripped(when)
+    clean_prompt = optional_stripped(prompt)
+    if not clean_title or not clean_when or not clean_prompt:
+        return error_payload(
+            "validation_error",
+            "action='create' requires non-empty title, when, and prompt.",
+        )
+    err, acc_key, resolved_model = await _resolve_target_account_and_model(
+        backend,
+        policy,
+        required_op,
+        account=account,
+        chat_id=chat_id,
+        model=model,
+        strict_chat_match=True,
+    )
+    if err is not None:
+        return err
+    rec = await backend.schedules.create(
+        clean_title,
+        clean_when,
+        kind=kind or "once",
+        timezone=optional_stripped(timezone),
+        misfire_policy=missed_policy,
+        account_key=acc_key,
+        chat_id=chat_id,
+        model=resolved_model,
+        effort=effort,
+        prompt=clean_prompt,
+        notify=True if notify is None else notify,
+    )
+    settings = await backend.settings.get()
+    out: dict[str, Any] = {
+        "schedule": _serialize_schedule(rec),
+        "autostart_enabled": settings.daemon_start_on_boot,
+    }
+    if not settings.daemon_start_on_boot:
+        out["needs_autostart_confirmation"] = True
+        out["hint"] = (
+            "Ask the user whether siopechat-daemon should start automatically on system boot. "
+            "Only if the user confirms, call siope_schedules(action='set_autostart', enabled=True)."
+        )
+    return out
+
+
+async def _handle_update_schedule(
+    backend: Any,
+    policy: EffectivePolicy,
+    required_op: str,
+    schedule_id: str,
+    *,
+    ex_acc: str | None,
+    ex_proj: str | None,
+    title: str | None,
+    kind: Literal["once", "cron"] | None,
+    when: str | None,
+    timezone: str | None,
+    prompt: str | None,
+    account: str | None,
+    chat_id: str | None,
+    model: str | None,
+    effort: str | None,
+    missed_policy: Literal["skip", "run_once"] | None,
+    enabled: bool | None,
+    notify: bool | None,
+) -> dict[str, Any]:
+    fields: dict[str, Any] = {}
+    for raw_val, field_name, label in (
+        (title, "name", "title"),
+        (when, "expr", "when"),
+        (timezone, "timezone", "timezone"),
+        (prompt, "prompt", "prompt"),
+    ):
+        if raw_val is not None:
+            cleaned = optional_stripped(raw_val)
+            if not cleaned:
+                return error_payload("validation_error", f"{label} cannot be empty.")
+            fields[field_name] = cleaned
+
+    if kind is not None:
+        fields["kind"] = kind
+    if chat_id is not None:
+        fields["chat_id"] = chat_id
+
+    if chat_id is not None or account is not None or model is not None:
+        err, target_acc_key, resolved_model = await _resolve_target_account_and_model(
+            backend,
+            policy,
+            required_op,
+            account=account,
+            chat_id=chat_id,
+            model=model,
+            base_account_key=ex_acc,
+            base_project_id=ex_proj,
+            strict_chat_match=False,
+        )
+        if err is not None:
+            return err
+        if account is not None:
+            fields["account_key"] = target_acc_key
+        if model is not None:
+            fields["model"] = resolved_model
+
+    fields.update(
+        {
+            key: val
+            for val, key in (
+                (effort, "effort"),
+                (missed_policy, "misfire_policy"),
+                (enabled, "enabled"),
+                (notify, "notify"),
+            )
+            if val is not None
+        }
+    )
+
+    return {"schedule": _serialize_schedule(await backend.schedules.update(schedule_id, **fields))}
 
 
 async def siope_schedules(
@@ -170,29 +388,7 @@ async def siope_schedules(
     backend = app_ctx.backend
     try:
         if action == "list":
-            items = await backend.schedules.list()
-            unique_cids = list(
-                dict.fromkeys(cid for s in items if (cid := getattr(s, "chat_id", None)))
-            )
-            scopes = (
-                await asyncio.gather(*(resolve_chat_scope(backend, cid) for cid in unique_cids))
-                if unique_cids
-                else ()
-            )
-            chat_scopes = dict(zip(unique_cids, scopes, strict=True))
-            visible = []
-            for s in items:
-                s_acc, s_proj = await _resolve_schedule_scope(backend, s, chat_scopes)
-                if rt.policy.allows(
-                    "read-only", account=s_acc, project_id=s_proj, chat_id=s.chat_id
-                ):
-                    visible.append(s)
-            settings = await backend.settings.get()
-            return {
-                "schedules": [_serialize_schedule(s) for s in visible],
-                "default_missed_policy": settings.default_misfire_policy,
-                "autostart_enabled": settings.daemon_start_on_boot,
-            }
+            return await _handle_list_schedules(backend, rt.policy)
 
         if action == "get":
             if not schedule_id:
@@ -227,90 +423,27 @@ async def siope_schedules(
             return {"default_missed_policy": missed_policy}
 
         if action == "create":
-            clean_title = title.strip() if isinstance(title, str) else ""
-            clean_when = when.strip() if isinstance(when, str) else ""
-            clean_prompt = prompt.strip() if isinstance(prompt, str) else ""
-            if not clean_title or not clean_when or not clean_prompt:
-                return error_payload(
-                    "validation_error",
-                    "action='create' requires non-empty title, when, and prompt.",
-                )
-            acc_obj: Any = None
-            acc_key: str | None = None
-            proj_id: str | None = None
-            if chat_id:
-                err, c_acc, proj_id = await check_chat_access(
-                    backend, rt.policy, required_op, "read-write", chat_id
-                )
-                if err is not None:
-                    return err
-                acc_key = c_acc
-            if account:
-                acc_obj = await backend.accounts.resolve(account)
-                if acc_key is not None and acc_obj.key != acc_key:
-                    return error_payload(
-                        "validation_error",
-                        f"Account '{acc_obj.key}' does not match chat '{chat_id}' account '{acc_key}'.",
-                    )
-                acc_key = acc_obj.key
-                if (
-                    err := rt.policy.check(
-                        required_op,
-                        "read-write",
-                        account=acc_key,
-                        project_id=proj_id,
-                        chat_id=chat_id,
-                    )
-                ) is not None:
-                    return err
-            elif acc_key:
-                try:
-                    acc_obj = await backend.accounts.get(acc_key)
-                except Exception:
-                    acc_obj = None
-            resolved_model = model
-            if acc_obj is not None and model is not None:
-                resolved_model, _ = await resolve_model_for_context(
-                    backend,
-                    acc_info=acc_obj,
-                    project_id=proj_id,
-                    temporary=False,
-                    model=model,
-                    explicit_model=True,
-                )
-            rec = await backend.schedules.create(
-                clean_title,
-                clean_when,
-                kind=kind or "once",
-                timezone=timezone.strip()
-                if isinstance(timezone, str) and timezone.strip()
-                else None,
-                misfire_policy=missed_policy,
-                account_key=acc_key,
+            return await _handle_create_schedule(
+                backend,
+                rt.policy,
+                required_op,
+                title=title,
+                kind=kind,
+                when=when,
+                timezone=timezone,
+                prompt=prompt,
+                account=account,
                 chat_id=chat_id,
-                model=resolved_model,
+                model=model,
                 effort=effort,
-                prompt=clean_prompt,
-                notify=True if notify is None else notify,
+                missed_policy=missed_policy,
+                notify=notify,
             )
-            settings = await backend.settings.get()
-            out: dict[str, Any] = {
-                "schedule": _serialize_schedule(rec),
-                "autostart_enabled": settings.daemon_start_on_boot,
-            }
-            if not settings.daemon_start_on_boot:
-                out["needs_autostart_confirmation"] = True
-                out["hint"] = (
-                    "Ask the user whether siopechat-daemon should start automatically on system boot. "
-                    "Only if the user confirms, call siope_schedules(action='set_autostart', enabled=True)."
-                )
-            return out
 
         if not schedule_id:
             return error_payload(
                 "validation_error", f"schedule_id is required for action={action}."
             )
-
         existing = await backend.schedules.get(schedule_id)
         ex_acc, ex_proj = await _resolve_schedule_scope(backend, existing)
         if (
@@ -325,96 +458,34 @@ async def siope_schedules(
             return err
 
         if action == "delete":
-            deleted = await backend.schedules.delete(schedule_id)
-            return {"deleted": deleted, "id": schedule_id}
-
+            return {"deleted": await backend.schedules.delete(schedule_id), "id": schedule_id}
         if action == "toggle":
             if enabled is None:
                 return error_payload("validation_error", "enabled=True|False is required.")
-            rec = await backend.schedules.set_enabled(schedule_id, enabled)
-            return {"schedule": _serialize_schedule(rec)}
-
-        # action == "update"
-        fields: dict[str, Any] = {}
-        if title is not None:
-            clean_title = title.strip()
-            if not clean_title:
-                return error_payload("validation_error", "title cannot be empty.")
-            fields["name"] = clean_title
-        if kind is not None:
-            fields["kind"] = kind
-        if when is not None:
-            clean_when = when.strip()
-            if not clean_when:
-                return error_payload("validation_error", "when cannot be empty.")
-            fields["expr"] = clean_when
-        if timezone is not None:
-            clean_tz = timezone.strip()
-            if not clean_tz:
-                return error_payload("validation_error", "timezone cannot be empty.")
-            fields["timezone"] = clean_tz
-        if prompt is not None:
-            clean_prompt = prompt.strip()
-            if not clean_prompt:
-                return error_payload("validation_error", "prompt cannot be empty.")
-            fields["prompt"] = clean_prompt
-        target_acc_key = ex_acc
-        target_proj_id = ex_proj
-        if chat_id is not None:
-            err, c_acc, c_proj = await check_chat_access(
-                backend, rt.policy, required_op, "read-write", chat_id
-            )
-            if err is not None:
-                return err
-            target_acc_key = c_acc or target_acc_key
-            target_proj_id = c_proj
-            fields["chat_id"] = chat_id
-        acc_obj = None
-        if account is not None:
-            acc_obj = await backend.accounts.resolve(account)
-            if chat_id is not None and target_acc_key is not None and acc_obj.key != target_acc_key:
-                return error_payload(
-                    "validation_error",
-                    f"Account '{acc_obj.key}' does not match chat '{chat_id}' account '{target_acc_key}'.",
+            return {
+                "schedule": _serialize_schedule(
+                    await backend.schedules.set_enabled(schedule_id, enabled)
                 )
-            target_acc_key = acc_obj.key
-            if (
-                err := rt.policy.check(
-                    required_op,
-                    "read-write",
-                    account=target_acc_key,
-                    project_id=target_proj_id,
-                    chat_id=chat_id or existing.chat_id,
-                )
-            ) is not None:
-                return err
-            fields["account_key"] = target_acc_key
-        if model is not None:
-            if acc_obj is None and target_acc_key:
-                try:
-                    acc_obj = await backend.accounts.get(target_acc_key)
-                except Exception:
-                    acc_obj = None
-            resolved_model = model
-            if acc_obj is not None:
-                resolved_model, _ = await resolve_model_for_context(
-                    backend,
-                    acc_info=acc_obj,
-                    project_id=target_proj_id,
-                    temporary=False,
-                    model=model,
-                    explicit_model=True,
-                )
-            fields["model"] = resolved_model
-        if effort is not None:
-            fields["effort"] = effort
-        if missed_policy is not None:
-            fields["misfire_policy"] = missed_policy
-        if enabled is not None:
-            fields["enabled"] = enabled
-        if notify is not None:
-            fields["notify"] = notify
-        rec = await backend.schedules.update(schedule_id, **fields)
-        return {"schedule": _serialize_schedule(rec)}
+            }
+        return await _handle_update_schedule(
+            backend,
+            rt.policy,
+            required_op,
+            schedule_id,
+            ex_acc=ex_acc,
+            ex_proj=ex_proj,
+            title=title,
+            kind=kind,
+            when=when,
+            timezone=timezone,
+            prompt=prompt,
+            account=account,
+            chat_id=chat_id,
+            model=model,
+            effort=effort,
+            missed_policy=missed_policy,
+            enabled=enabled,
+            notify=notify,
+        )
     except Exception as exc:
         return format_error(exc)

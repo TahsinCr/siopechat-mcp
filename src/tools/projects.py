@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context
@@ -15,6 +14,7 @@ from ..formatting.serializers import prune_empty, serialize_project, serialize_p
 from ..runtime.context import (
     check_project_access,
     deny_if_capped,
+    gather_account_results,
     get_app_context,
     get_runtime_settings,
 )
@@ -43,32 +43,22 @@ async def _list_projects(
             ]
         }
 
-    targets = tuple(
+    targets = [
         a
         for a in await backend.accounts.list()
         if a.enabled and policy.allows("read-only", account=a.key)
-    )
+    ]
     if not targets:
         return {"projects": []}
-    lists = await asyncio.gather(
-        *(backend.projects.list(a.key, sync=sync) for a in targets),
-        return_exceptions=True,
+    successes, errors = await gather_account_results(
+        targets, lambda a: backend.projects.list(a.key, sync=sync)
     )
-    combined = []
-    errors: list[dict[str, Any]] = []
-    for acc_info, group in zip(targets, lists, strict=True):
-        if isinstance(group, asyncio.CancelledError):
-            raise group
-        if isinstance(group, Exception):
-            err = format_error(group, provider=acc_info.provider)["error"]
-            err["account"] = acc_info.key
-            errors.append(err)
-        else:
-            combined.extend(
-                p
-                for p in group
-                if policy.allows("read-only", account=p.account_key, project_id=p.id)
-            )
+    combined = [
+        p
+        for _, group in successes
+        for p in group
+        if policy.allows("read-only", account=p.account_key, project_id=p.id)
+    ]
     combined.sort(key=lambda p: (p.updated_at, p.name.lower()), reverse=True)
     return prune_empty(
         {
@@ -218,24 +208,9 @@ async def siope_projects(
             if not file_path:
                 return error_payload("validation_error", "file_path is required for attach.")
             added = await backend.projects.add_attachment(project_id, file_path)
-            serialized = serialize_project_attachment(added)
-            if not serialized.get("id"):
-                # Some providers (e.g. Grok on daemon v2.0.4) return an empty id/name from upload;
-                # resolve the created record from the project attachment list.
-                uploaded_name = Path(file_path).name
-                listed = await backend.projects.list_attachments(project_id)
-                match = next(
-                    (a for a in reversed(listed) if a.id and a.name == uploaded_name),
-                    None,
-                )
-                if match is not None:
-                    resolved = serialize_project_attachment(match)
-                    if "size_bytes" not in resolved and "size_bytes" in serialized:
-                        resolved["size_bytes"] = serialized["size_bytes"]
-                    serialized = resolved
             return {
                 "project_id": project_id,
-                "attachment": serialized,
+                "attachment": serialize_project_attachment(added),
             }
 
         if action == "detach":

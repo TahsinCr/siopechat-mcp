@@ -15,8 +15,10 @@ from ..runtime.context import (
     check_chat_access,
     check_project_access,
     deny_if_capped,
+    gather_account_results,
     get_app_context,
     get_runtime_settings,
+    optional_stripped,
 )
 
 
@@ -198,27 +200,15 @@ async def _list_chats(
             page_offset += len(batch)
         return items
 
-    pages = await asyncio.gather(
-        *(_fetch_all_for_account(a.key) for a in targets),
-        return_exceptions=True,
+    successes, errors = await gather_account_results(
+        targets, lambda a: _fetch_all_for_account(a.key)
     )
-    combined = []
-    errors: list[dict[str, Any]] = []
-    for acc_info, page_or_exc in zip(targets, pages, strict=True):
-        if isinstance(page_or_exc, BaseException):
-            if isinstance(page_or_exc, asyncio.CancelledError):
-                raise page_or_exc
-            err = format_error(page_or_exc, provider=acc_info.provider)["error"]  # type: ignore[arg-type]
-            err["account"] = acc_info.key
-            errors.append(err)
-        else:
-            combined.extend(
-                c
-                for c in page_or_exc
-                if policy.allows(
-                    "read-only", account=c.account_key, project_id=c.project_id, chat_id=c.id
-                )
-            )
+    combined = [
+        c
+        for _, page_items in successes
+        for c in page_items
+        if policy.allows("read-only", account=c.account_key, project_id=c.project_id, chat_id=c.id)
+    ]
     combined.sort(key=lambda c: (c.updated_at, c.id), reverse=True)
     total = len(combined)
     sliced = combined[offset : offset + limit] if limit is not None else combined[offset:]
@@ -234,6 +224,95 @@ async def _list_chats(
         ),
         None,
     )
+
+
+async def _handle_read_chats(
+    backend: Any,
+    policy: EffectivePolicy,
+    *,
+    chat_id: str | None,
+    chat_ids: list[str] | None,
+    read_kwargs: dict[str, Any],
+) -> dict[str, Any]:
+    clean_ids = (
+        list(dict.fromkeys(cid.strip() for cid in chat_ids if cid.strip()))
+        if chat_ids is not None
+        else ([chat_id] if chat_id else [])
+    )
+    if not clean_ids:
+        return error_payload("validation_error", "Provide chat_id or a non-empty chat_ids.")
+    if chat_ids is None:
+        return await _read_single_chat(backend, clean_ids[0], policy=policy, **read_kwargs)
+
+    outcomes = await asyncio.gather(
+        *(_read_single_chat(backend, cid, policy=policy, **read_kwargs) for cid in clean_ids),
+        return_exceptions=True,
+    )
+    results: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    for cid, outcome in zip(clean_ids, outcomes, strict=True):
+        if isinstance(outcome, asyncio.CancelledError):
+            raise outcome
+        if isinstance(outcome, Exception):
+            err = format_error(outcome)["error"]
+            err["chat_id"] = cid
+            errors.append(err)
+        elif "error" in outcome:
+            err = dict(outcome["error"])
+            err["chat_id"] = cid
+            errors.append(err)
+        else:
+            results.append(outcome)
+    return prune_empty({"chats": results, "errors": errors or None})
+
+
+async def _handle_chat_mutation(
+    backend: Any,
+    policy: EffectivePolicy,
+    action: str,
+    chat_id: str,
+    acc_key: str | None,
+    *,
+    title: str | None,
+    message_id: str | None,
+    project_id: str | None,
+    export_format: Literal["markdown", "json"],
+    destination: str | None,
+    fields: list[str] | None,
+) -> dict[str, Any]:
+    if action == "rename":
+        if not optional_stripped(title):
+            return error_payload("validation_error", "title is required for rename.")
+        return {
+            "chat": serialize_chat_summary(
+                await backend.chats.rename(chat_id, title), fields=fields
+            )
+        }
+    if action == "delete":
+        await backend.chats.delete(chat_id)
+        return {"deleted": chat_id}
+    if action == "branch":
+        if not message_id:
+            return error_payload("validation_error", "message_id is required for branch.")
+        branched = await backend.chats.branch(chat_id, message_id, title=title)
+        return {"chat": serialize_chat_summary(branched, fields=fields)}
+    if action == "move":
+        cleaned_pid = optional_stripped(project_id)
+        target_pid = None if cleaned_pid is None or cleaned_pid.lower() == "none" else cleaned_pid
+        if (
+            err := policy.check(
+                "chats.move", "read-write", account=acc_key, project_id=target_pid, chat_id=chat_id
+            )
+        ) is not None:
+            return err
+        moved = await backend.chats.move_to_project(chat_id, target_pid)
+        return {"chat": serialize_chat_summary(moved, fields=fields)}
+    if action == "export":
+        out_path = await backend.downloads.export_chat(
+            chat_id, format=export_format, output_name=destination
+        )
+        return {"chat_id": chat_id, "format": export_format, "path": str(out_path)}
+    return error_payload("validation_error", f"Unsupported action: {action}")
 
 
 async def siope_chats(
@@ -384,55 +463,26 @@ async def siope_chats(
             return payload
 
         if action == "read":
-            if chat_ids is not None:
-                clean_ids = list(dict.fromkeys(cid.strip() for cid in chat_ids if cid.strip()))
-            else:
-                clean_ids = [chat_id] if chat_id else []
-            if not clean_ids:
-                return error_payload("validation_error", "Provide chat_id or a non-empty chat_ids.")
-
-            async def _read(cid: str) -> dict[str, Any]:
-                return await _read_single_chat(
-                    backend,
-                    cid,
-                    policy=rt.policy,
-                    tail=tail,
-                    head=head,
-                    from_ordinal=from_ordinal,
-                    to_ordinal=to_ordinal,
-                    roles=roles,
-                    max_chars_per_message=max_chars_per_message,
-                    include_thinking=include_thinking,
-                    include_parts=include_parts,
-                    include_sources=include_sources,
-                    include_source_snippets=include_source_snippets,
-                    sync=sync,
-                    fields=fields,
-                )
-
-            if chat_ids is None:
-                return await _read(clean_ids[0])
-
-            outcomes = await asyncio.gather(
-                *(_read(cid) for cid in clean_ids),
-                return_exceptions=True,
+            return await _handle_read_chats(
+                backend,
+                rt.policy,
+                chat_id=chat_id,
+                chat_ids=chat_ids,
+                read_kwargs={
+                    "tail": tail,
+                    "head": head,
+                    "from_ordinal": from_ordinal,
+                    "to_ordinal": to_ordinal,
+                    "roles": roles,
+                    "max_chars_per_message": max_chars_per_message,
+                    "include_thinking": include_thinking,
+                    "include_parts": include_parts,
+                    "include_sources": include_sources,
+                    "include_source_snippets": include_source_snippets,
+                    "sync": sync,
+                    "fields": fields,
+                },
             )
-            results: list[dict[str, Any]] = []
-            errors: list[dict[str, Any]] = []
-            for cid, outcome in zip(clean_ids, outcomes, strict=True):
-                if isinstance(outcome, asyncio.CancelledError):
-                    raise outcome
-                if isinstance(outcome, Exception):
-                    err = format_error(outcome)["error"]
-                    err["chat_id"] = cid
-                    errors.append(err)
-                elif "error" in outcome:
-                    err = dict(outcome["error"])
-                    err["chat_id"] = cid
-                    errors.append(err)
-                else:
-                    results.append(outcome)
-            return prune_empty({"chats": results, "errors": errors or None})
 
         if action == "create":
             acc = await backend.accounts.resolve(account or rt.config.default_account)
@@ -445,66 +495,29 @@ async def siope_chats(
             ) is not None:
                 return err
             created = await backend.chats.create(
-                acc.key,
-                title=title,
-                project_id=project_id,
-                temporary=temporary,
+                acc.key, title=title, project_id=project_id, temporary=temporary
             )
             return {"chat": serialize_chat_summary(created, fields=fields)}
 
         if not chat_id:
             return error_payload("validation_error", f"chat_id is required for action='{action}'.")
-
         err, acc_key, _ = await check_chat_access(
             backend, rt.policy, f"chats.{action}", "read-write", chat_id
         )
         if err is not None:
             return err
-
-        if action == "rename":
-            if not title or not title.strip():
-                return error_payload("validation_error", "title is required for rename.")
-            return {
-                "chat": serialize_chat_summary(
-                    await backend.chats.rename(chat_id, title), fields=fields
-                )
-            }
-
-        if action == "delete":
-            await backend.chats.delete(chat_id)
-            return {"deleted": chat_id}
-
-        if action == "branch":
-            if not message_id:
-                return error_payload("validation_error", "message_id is required for branch.")
-            branched = await backend.chats.branch(chat_id, message_id, title=title)
-            return {"chat": serialize_chat_summary(branched, fields=fields)}
-
-        if action == "move":
-            target_pid: str | None = (
-                None
-                if project_id is None or project_id.strip().lower() in ("", "none")
-                else project_id.strip()
-            )
-            if (
-                err := rt.policy.check(
-                    "chats.move",
-                    "read-write",
-                    account=acc_key,
-                    project_id=target_pid,
-                    chat_id=chat_id,
-                )
-            ) is not None:
-                return err
-            moved = await backend.chats.move_to_project(chat_id, target_pid)
-            return {"chat": serialize_chat_summary(moved, fields=fields)}
-
-        if action == "export":
-            out_path = await backend.downloads.export_chat(
-                chat_id, format=export_format, output_name=destination
-            )
-            return {"chat_id": chat_id, "format": export_format, "path": str(out_path)}
-
-        return error_payload("validation_error", f"Unsupported action: {action}")
+        return await _handle_chat_mutation(
+            backend,
+            rt.policy,
+            action,
+            chat_id,
+            acc_key,
+            title=title,
+            message_id=message_id,
+            project_id=project_id,
+            export_format=export_format,
+            destination=destination,
+            fields=fields,
+        )
     except Exception as exc:
         return format_error(exc, provider=resolved_provider)

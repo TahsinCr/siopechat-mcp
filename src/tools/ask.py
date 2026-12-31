@@ -25,6 +25,180 @@ from ..runtime.ask_runner import (
 from ..runtime.context import get_app_context, get_runtime_settings, validate_positive_float
 
 
+def _validate_ask_request(
+    policy: Any,
+    *,
+    action: Literal["send", "edit", "retry"],
+    prompt: str,
+    chat_id: str | None,
+    message_id: str | None,
+    tool: str | None,
+    attachments: list[str] | None,
+    temporary: bool,
+    provider: str | None,
+) -> dict[str, Any] | None:
+    if action in ("edit", "retry"):
+        if not chat_id or not message_id:
+            return error_payload(
+                "validation_error",
+                f"Both chat_id and message_id are required for action='{action}'.",
+            )
+        if action == "edit" and (not prompt or not prompt.strip()):
+            return error_payload("validation_error", "prompt cannot be empty for action='edit'.")
+        if tool is not None and tool.strip().lower() not in ("", "none"):
+            return error_payload(
+                "validation_error",
+                f"tool is not supported for action='{action}'. Use action='send' instead.",
+            )
+        if attachments:
+            return error_payload(
+                "validation_error",
+                f"attachments are not supported for action='{action}'. Use action='send' instead.",
+            )
+        if policy.cli_cap in ("deny", "read-only"):
+            return policy.check(f"siope_ask({action})", "read-write") or {}
+        return None
+
+    if not prompt or not prompt.strip():
+        return error_payload("validation_error", "prompt cannot be empty.")
+    req_cap = "ephemeral" if temporary else "read-write"
+    if policy.cli_cap in ("deny", "read-only") or (
+        chat_id is None and req_cap == "read-write" and policy.cli_cap == "ephemeral"
+    ):
+        return policy.check(f"siope_ask({req_cap})", req_cap) or {}
+    try:
+        resolve_tool(tool)
+    except ValueError as exc:
+        return format_error(exc, provider=provider)
+    return None
+
+
+async def _run_single_target(
+    app_ctx: Any,
+    *,
+    policy: Any,
+    params: AskParams,
+    action: str,
+    chat_id: str | None,
+    account: str | None,
+    provider: str | None,
+    background: bool,
+    wait_seconds: float | None,
+    ctx: Context[Any, Any] | None,
+) -> dict[str, Any]:
+    backend = app_ctx.backend
+    resolved_provider = provider
+    created_new = chat_id is None
+    created_chat_id: str | None = None
+    created_is_temp = params.temporary
+    try:
+        if chat_id is None:
+            acc_info = await resolve_new_account(
+                backend,
+                policy=policy,
+                account=account,
+                provider=provider,
+                project_id=params.project_id,
+                temporary=params.temporary,
+            )
+            resolved_provider = acc_info.provider
+            resolved_model, model_warning = await resolve_model_for_context(
+                backend,
+                acc_info=acc_info,
+                project_id=params.project_id,
+                temporary=params.temporary,
+                model=params.model,
+                explicit_model=params.explicit_model,
+            )
+            created = await backend.chats.create(
+                acc_info.key, project_id=params.project_id, temporary=params.temporary
+            )
+            target_chat_id = created.id
+            is_temp = params.temporary
+        else:
+            acc_info, target_chat_id, is_temp, effective_project_id = await resolve_target_chat(
+                backend,
+                policy=policy,
+                action=action,
+                chat_id=chat_id,
+                account=account,
+                provider=provider,
+                project_id=params.project_id,
+                temporary=params.temporary,
+            )
+            resolved_provider = acc_info.provider
+            resolved_model, model_warning = await resolve_model_for_context(
+                backend,
+                acc_info=acc_info,
+                project_id=effective_project_id,
+                temporary=is_temp,
+                model=params.model,
+                explicit_model=params.explicit_model,
+            )
+        created_chat_id = target_chat_id
+        created_is_temp = is_temp
+        run_params = (
+            replace(params, model=resolved_model) if resolved_model != params.model else params
+        )
+        init_warnings = (model_warning,) if model_warning else ()
+
+        if background or wait_seconds is not None:
+            rec = submit_job(
+                app_ctx,
+                acc_info=acc_info,
+                target_chat_id=target_chat_id,
+                is_temporary=is_temp,
+                params=run_params,
+                created_new=created_new,
+                initial_warnings=init_warnings,
+            )
+            if background:
+                summary_payload = app_ctx.jobs.summarize(rec)
+                summary_payload["hint"] = (
+                    f"Call siope_ask(action='collect', job_id='{rec.job_id}') later to fetch the response."
+                )
+                return summary_payload
+            collected = await app_ctx.jobs.collect(rec.job_id, wait_seconds=wait_seconds)
+            if collected.get("status") == "completed":
+                collected.pop("job_id", None)
+                collected.pop("status", None)
+                return collected
+            if collected.get("status") == "failed" and isinstance(collected.get("error"), dict):
+                return {"error": collected["error"]}
+            if collected.get("status") == "cancelled":
+                return collected
+            collected["timed_out"] = True
+            collected["hint"] = (
+                "Response exceeded wait_seconds and continues in background. "
+                f"Call siope_ask(action='collect', job_id='{rec.job_id}') later."
+            )
+            return collected
+
+        async with app_ctx.jobs.account_slot(acc_info.key):
+            return await execute_stream(
+                app_ctx,
+                acc_info=acc_info,
+                target_chat_id=target_chat_id,
+                is_temporary=is_temp,
+                params=run_params,
+                ctx=ctx,
+                report=True,
+                initial_warnings=init_warnings,
+            )
+    except PolicyDeniedError as exc:
+        return exc.payload
+    except Exception as exc:
+        if created_chat_id is not None:
+            await cleanup_unsubmitted_chat(
+                backend,
+                created_new=created_new,
+                is_temporary=created_is_temp,
+                chat_id=created_chat_id,
+                exc=exc,
+            )
+        return format_error(exc, provider=resolved_provider)
+
+
 async def siope_ask(
     prompt: Annotated[
         str,
@@ -156,38 +330,20 @@ async def siope_ask(
             wait_seconds=wait_seconds,
         )
 
-    if action in ("edit", "retry"):
-        if not chat_id or not message_id:
-            return error_payload(
-                "validation_error",
-                f"Both chat_id and message_id are required for action='{action}'.",
-            )
-        if action == "edit" and (not prompt or not prompt.strip()):
-            return error_payload("validation_error", "prompt cannot be empty for action='edit'.")
-        if tool is not None and tool.strip().lower() not in ("", "none"):
-            return error_payload(
-                "validation_error",
-                f"tool is not supported for action='{action}'. Use action='send' instead.",
-            )
-        if attachments:
-            return error_payload(
-                "validation_error",
-                f"attachments are not supported for action='{action}'. Use action='send' instead.",
-            )
-        if rt.policy.cli_cap in ("deny", "read-only"):
-            return rt.policy.check(f"siope_ask({action})", "read-write") or {}
-    else:
-        if not prompt or not prompt.strip():
-            return error_payload("validation_error", "prompt cannot be empty.")
-        req_cap = "ephemeral" if temporary else "read-write"
-        if rt.policy.cli_cap in ("deny", "read-only") or (
-            chat_id is None and req_cap == "read-write" and rt.policy.cli_cap == "ephemeral"
-        ):
-            return rt.policy.check(f"siope_ask({req_cap})", req_cap) or {}
-        try:
-            resolve_tool(tool)
-        except ValueError as exc:
-            return format_error(exc, provider=provider)
+    if (
+        err_obj := _validate_ask_request(
+            rt.policy,
+            action=action,
+            prompt=prompt,
+            chat_id=chat_id,
+            message_id=message_id,
+            tool=tool,
+            attachments=attachments,
+            temporary=temporary,
+            provider=provider,
+        )
+    ) is not None:
+        return err_obj
 
     params = AskParams(
         action=action,
@@ -237,114 +393,15 @@ async def siope_ask(
             ctx=ctx,
         )
 
-    backend = app_ctx.backend
-    resolved_provider = provider
-    created_new = chat_id is None
-    created_chat_id: str | None = None
-    created_is_temp = temporary
-    try:
-        if chat_id is None:
-            acc_info = await resolve_new_account(
-                backend,
-                policy=rt.policy,
-                account=account,
-                provider=provider,
-                project_id=project_id,
-                temporary=temporary,
-            )
-            resolved_provider = acc_info.provider
-            resolved_model, model_warning = await resolve_model_for_context(
-                backend,
-                acc_info=acc_info,
-                project_id=project_id,
-                temporary=temporary,
-                model=params.model,
-                explicit_model=params.explicit_model,
-            )
-            created = await backend.chats.create(
-                acc_info.key, project_id=project_id, temporary=temporary
-            )
-            target_chat_id = created.id
-            is_temp = temporary
-        else:
-            acc_info, target_chat_id, is_temp, effective_project_id = await resolve_target_chat(
-                backend,
-                policy=rt.policy,
-                action=action,
-                chat_id=chat_id,
-                account=account,
-                provider=provider,
-                project_id=project_id,
-                temporary=temporary,
-            )
-            resolved_provider = acc_info.provider
-            resolved_model, model_warning = await resolve_model_for_context(
-                backend,
-                acc_info=acc_info,
-                project_id=effective_project_id,
-                temporary=is_temp,
-                model=params.model,
-                explicit_model=params.explicit_model,
-            )
-        created_chat_id = target_chat_id
-        created_is_temp = is_temp
-        run_params = (
-            replace(params, model=resolved_model) if resolved_model != params.model else params
-        )
-        init_warnings = (model_warning,) if model_warning else ()
-
-        if background or wait_seconds is not None:
-            rec = submit_job(
-                app_ctx,
-                acc_info=acc_info,
-                target_chat_id=target_chat_id,
-                is_temporary=is_temp,
-                params=run_params,
-                created_new=created_new,
-                initial_warnings=init_warnings,
-            )
-            if background:
-                summary_payload = app_ctx.jobs.summarize(rec)
-                summary_payload["hint"] = (
-                    f"Call siope_ask(action='collect', job_id='{rec.job_id}') later to fetch the response."
-                )
-                return summary_payload
-            collected = await app_ctx.jobs.collect(rec.job_id, wait_seconds=wait_seconds)
-            if collected.get("status") == "completed":
-                collected.pop("job_id", None)
-                collected.pop("status", None)
-                return collected
-            if collected.get("status") == "failed" and isinstance(collected.get("error"), dict):
-                return {"error": collected["error"]}
-            if collected.get("status") == "cancelled":
-                return collected
-            collected["timed_out"] = True
-            collected["hint"] = (
-                "Response exceeded wait_seconds and continues in background. "
-                f"Call siope_ask(action='collect', job_id='{rec.job_id}') later."
-            )
-            return collected
-
-        async with app_ctx.jobs.account_slot(acc_info.key):
-            return await execute_stream(
-                app_ctx,
-                acc_info=acc_info,
-                target_chat_id=target_chat_id,
-                is_temporary=is_temp,
-                params=run_params,
-                ctx=ctx,
-                report=True,
-                initial_warnings=init_warnings,
-            )
-    except PolicyDeniedError as exc:
-        return exc.payload
-    except Exception as exc:
-        if created_chat_id is not None:
-            await cleanup_unsubmitted_chat(
-                backend,
-                created_new=created_new,
-                is_temporary=created_is_temp,
-                chat_id=created_chat_id,
-                exc=exc,
-            )
-        return format_error(exc, provider=resolved_provider)
+    return await _run_single_target(
+        app_ctx,
+        policy=rt.policy,
+        params=params,
+        action=action,
+        chat_id=chat_id,
+        account=account,
+        provider=provider,
+        background=background,
+        wait_seconds=wait_seconds,
+        ctx=ctx,
+    )

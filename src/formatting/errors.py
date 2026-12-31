@@ -67,76 +67,70 @@ def error_payload(
     return {"error": err}
 
 
+def _build_auth_rules(target_prov: str) -> tuple[tuple[tuple[str, ...], str | None, str], ...]:
+    return (
+        (
+            (
+                "profile file was denied",
+                "used by another process",
+                "profile_permission",
+                "permission denied",
+            ),
+            "auth_profile_locked",
+            (
+                "Ask the user to close the browser completely (including background and system tray "
+                "processes) and retry siope_auth."
+            ),
+        ),
+        (
+            ("could not decrypt", "decrypt", "dpapi", "app-bound"),
+            "auth_v20_encrypted",
+            (
+                f"Call siope_auth(mode='login', provider='{target_prov}') and ask the user to "
+                "sign in in the temporary browser window."
+            ),
+        ),
+        (
+            ("close the browser and try again",),
+            "auth_profile_locked",
+            "Close the browser completely so its cookie database is unlocked, then retry siope_auth.",
+        ),
+        (
+            ("keyring",),
+            None,
+            f"Unlock the system keyring or use siope_auth(mode='login', provider='{target_prov}').",
+        ),
+        (
+            (
+                "no supported chromium browser executable found",
+                "wp_browser_bin",
+                "browser executable not found",
+            ),
+            "auth_browser_not_found",
+            (
+                "Install a Chromium-based browser (Chrome, Edge, Brave, Chromium) or set "
+                "WP_BROWSER_BIN to the browser executable path, or use siope_auth(mode='manual', ...)."
+            ),
+        ),
+        (
+            ("browser profile was not found", "no active provider session was found"),
+            None,
+            (
+                f"Sign in to the provider in a browser or call siope_auth(mode='login', provider='{target_prov}') "
+                "or siope_auth(mode='manual', ...)."
+            ),
+        ),
+    )
+
+
 def _format_profile_or_auth_error(
     exc: Exception, msg: str, low: str, target_prov: str
 ) -> dict[str, Any] | None:
     """Match browser profile locks, decryption, missing sessions, or CDP login failures."""
-    if any(
-        tok in low
-        for tok in (
-            "profile file was denied",
-            "used by another process",
-            "profile_permission",
-            "permission denied",
-        )
-    ):
-        return error_payload(
-            "auth_profile_locked",
-            msg,
-            hint=(
-                "Ask the user to close the browser completely (including background and system tray "
-                "processes) and retry siope_auth."
-            ),
-        )
-    if any(tok in low for tok in ("could not decrypt", "decrypt", "dpapi", "app-bound")):
-        return error_payload(
-            "auth_v20_encrypted",
-            msg,
-            hint=(
-                f"Call siope_auth(mode='login', provider='{target_prov}') and ask the user to "
-                "sign in in the temporary browser window."
-            ),
-        )
-    if "close the browser and try again" in low:
-        return error_payload(
-            "auth_profile_locked",
-            msg,
-            hint="Close the browser completely so its cookie database is unlocked, then retry siope_auth.",
-        )
-    if "keyring" in low:
-        return error_payload(
-            getattr(exc, "code", "auth_keyring_error"),
-            msg,
-            hint=f"Unlock the system keyring or use siope_auth(mode='login', provider='{target_prov}').",
-        )
-    if any(
-        tok in low
-        for tok in (
-            "no supported chromium browser executable found",
-            "wp_browser_bin",
-            "browser executable not found",
-        )
-    ):
-        return error_payload(
-            "auth_browser_not_found",
-            msg,
-            hint=(
-                "Install a Chromium-based browser (Chrome, Edge, Brave, Chromium) or set "
-                "WP_BROWSER_BIN to the browser executable path, or use siope_auth(mode='manual', ...)."
-            ),
-        )
-    if any(
-        tok in low
-        for tok in ("browser profile was not found", "no active provider session was found")
-    ):
-        return error_payload(
-            getattr(exc, "code", "auth_session_not_found"),
-            msg,
-            hint=(
-                f"Sign in to the provider in a browser or call siope_auth(mode='login', provider='{target_prov}') "
-                "or siope_auth(mode='manual', ...)."
-            ),
-        )
+    for tokens, code, hint in _build_auth_rules(target_prov):
+        if any(tok in low for tok in tokens):
+            resolved_code = code or getattr(exc, "code", "auth_error")
+            return error_payload(resolved_code, msg, hint=hint)
     if isinstance(exc, ProfileError):
         return error_payload(
             exc.code,

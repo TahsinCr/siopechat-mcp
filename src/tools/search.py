@@ -15,7 +15,7 @@ from ..runtime.context import (
     deny_if_capped,
     get_app_context,
     get_runtime_settings,
-    resolve_chat_scope,
+    resolve_chat_scopes_map,
     resolve_project_scope,
     validate_positive_int,
 )
@@ -82,7 +82,6 @@ async def siope_search(
             account_key=account_key,
             limit=limit,
         )
-        unique_cids = list(dict.fromkeys(cid for h in hits if (cid := getattr(h, "chat_id", None))))
         unique_pids = list(
             dict.fromkeys(
                 pid
@@ -98,25 +97,10 @@ async def siope_search(
                 )
             )
         )
-        if unique_cids and unique_pids:
-            chat_results, proj_results = await asyncio.gather(
-                asyncio.gather(*(resolve_chat_scope(backend, cid) for cid in unique_cids)),
-                asyncio.gather(*(resolve_project_scope(backend, pid) for pid in unique_pids)),
-            )
-        elif unique_cids:
-            chat_results = await asyncio.gather(
-                *(resolve_chat_scope(backend, cid) for cid in unique_cids)
-            )
-            proj_results = ()
-        elif unique_pids:
-            chat_results = ()
-            proj_results = await asyncio.gather(
-                *(resolve_project_scope(backend, pid) for pid in unique_pids)
-            )
-        else:
-            chat_results = ()
-            proj_results = ()
-        chat_scopes = dict(zip(unique_cids, chat_results, strict=True))
+        chat_scopes, proj_results = await asyncio.gather(
+            resolve_chat_scopes_map(backend, hits),
+            asyncio.gather(*(resolve_project_scope(backend, pid) for pid in unique_pids)),
+        )
         proj_accounts = dict(zip(unique_pids, proj_results, strict=True))
         visible = []
         for hit in hits:
