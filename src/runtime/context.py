@@ -5,16 +5,19 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import math
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from ..config import AccessMode, EffectivePolicy, McpConfig, PolicyManager, RuntimeSettings
-from ..formatting.errors import error_payload
+from ..formatting.errors import error_payload, format_error
 from .jobs import AskJobManager
 
 if TYPE_CHECKING:
     from mcp.server.mcpserver import Context
     from siopechat_backend import SiopeBackend
+
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,21 +72,61 @@ async def check_project_access(
     return err, acc_key
 
 
+def optional_stripped(value: str | None) -> str | None:
+    """Return ``value.strip()`` when non-empty, otherwise ``None``."""
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+async def resolve_chat_scopes_map(
+    backend: Any,
+    items: Iterable[Any],
+) -> dict[str, tuple[str | None, str | None]]:
+    """Batch-resolve unique ``chat_id`` values in ``items`` to ``(account_key, project_id)``."""
+    unique_cids = list(
+        dict.fromkeys(cid for item in items if (cid := getattr(item, "chat_id", None)))
+    )
+    if not unique_cids:
+        return {}
+    resolved = await asyncio.gather(*(resolve_chat_scope(backend, cid) for cid in unique_cids))
+    return dict(zip(unique_cids, resolved, strict=True))
+
+
+async def gather_account_results(
+    targets: Iterable[Any],
+    fetch: Callable[[Any], Awaitable[_T]],
+) -> tuple[list[tuple[Any, _T]], list[dict[str, Any]]]:
+    """Run ``fetch`` concurrently per account target, isolating errors and re-raising cancels."""
+    target_list = list(targets)
+    if not target_list:
+        return [], []
+    outcomes = await asyncio.gather(
+        *(fetch(target) for target in target_list),
+        return_exceptions=True,
+    )
+    successes: list[tuple[Any, _T]] = []
+    errors: list[dict[str, Any]] = []
+    for acc_info, outcome in zip(target_list, outcomes, strict=True):
+        if isinstance(outcome, asyncio.CancelledError):
+            raise outcome
+        if isinstance(outcome, Exception):
+            err = format_error(outcome, provider=acc_info.provider)["error"]
+            err["account"] = acc_info.key
+            errors.append(err)
+        else:
+            successes.append((acc_info, outcome))  # type: ignore[arg-type]
+    return successes, errors
+
+
 async def filter_downloads(
     backend: Any,
     policy: EffectivePolicy,
     records: Any,
 ) -> list[Any]:
     """Filter download records against account, project, and chat policies."""
-    unique_cids = list(
-        dict.fromkeys(cid for rec in records if (cid := getattr(rec, "chat_id", None)))
-    )
-    resolved_scopes = (
-        await asyncio.gather(*(resolve_chat_scope(backend, cid) for cid in unique_cids))
-        if unique_cids
-        else ()
-    )
-    chat_scopes = dict(zip(unique_cids, resolved_scopes, strict=True))
+    chat_scopes = await resolve_chat_scopes_map(backend, records)
     visible: list[Any] = []
     for rec in records:
         acc_key = getattr(rec, "account_key", None)
