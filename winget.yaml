@@ -10,6 +10,7 @@ PackageName: SiopeChat MCP
 PackageUrl: https://github.com/TahsinCr/siopechat-mcp
 License: GPL-3.0-only
 LicenseUrl: https://github.com/TahsinCr/siopechat-mcp/blob/main/LICENSE
+PrivacyUrl: https://github.com/TahsinCr/siopechat-mcp/blob/main/PRIVACY.md
 ShortDescription: Token-efficient MCP server for SiopeChat web AI sessions, chats, and projects.
 Description: Standard, token-efficient Model Context Protocol (MCP) server connecting Antigravity, Claude Code, Cursor, Codex, and Gemini CLI to your local ChatGPT, Claude, Gemini, and Grok web sessions, projects, schedules, and Deep Research via siopechat-daemon.
 Moniker: siopechat-mcp
